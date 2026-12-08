@@ -36,6 +36,7 @@
 ## ui
 
 - dioxus-docs: 1 files (12.3 KiB)
+- dioxus-docs-full: 1 files (1.8 MiB)
 - dioxus-repo: 1 files (11.7 KiB)
 - leptos-book: 60 files (440.5 KiB)
 - wasm-bindgen: 154 files (402.2 KiB)

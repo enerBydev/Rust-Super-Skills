@@ -6,7 +6,7 @@ domain: ui
 triggers: [dioxus, rsx, component, props, signal, use_signal, use_resource, dioxus router, server function, fullstack, ssr, hydration, dx cli, desktop, mobile, wasm]
 requires: [rust-core]
 related: [rust-web, rust-async]
-sources: [dioxus-docs, dioxus-repo, dioxus-crate]
+sources: [dioxus-docs, dioxus-docs-full, dioxus-repo, dioxus-crate]
 ---
 
 # Dioxus

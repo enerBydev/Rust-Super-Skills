@@ -152,16 +152,31 @@ pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallRep
 /// several targets share (e.g. `AGENTS.md` for OpenCode and Codex).
 fn plan(project: &Project, options: &InstallOptions) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     let mut actions: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
-    let skills = skill_files(project)?;
+    let skills: Vec<(String, Vec<u8>)> = skill_files(project)?
+        .into_iter()
+        .map(|(name, path)| {
+            let bytes =
+                fs::read(&path).with_context(|| format!("reading skill {}", path.display()))?;
+            Ok((name, bytes))
+        })
+        .collect::<Result<_>>()?;
+
+    // Portable location every adapter can reference, whatever the CLI.
+    for (name, bytes) in &skills {
+        actions.insert(
+            PathBuf::from(".rust-super-skills/skills")
+                .join(name)
+                .join("SKILL.md"),
+            bytes.clone(),
+        );
+    }
 
     for target in &options.targets {
         if let Some(skills_root) = skills_root(*target) {
-            for (name, path) in &skills {
-                let bytes =
-                    fs::read(path).with_context(|| format!("reading skill {}", path.display()))?;
+            for (name, bytes) in &skills {
                 actions.insert(
                     PathBuf::from(skills_root).join(name).join("SKILL.md"),
-                    bytes,
+                    bytes.clone(),
                 );
             }
         }
@@ -360,6 +375,7 @@ mod tests {
             ".github/copilot-instructions.md",
             ".opencode/command/rust-sync.md",
             ".claude/commands/rust-sync.md",
+            ".rust-super-skills/skills/rust-core/SKILL.md",
         ] {
             assert!(dest.path().join(file).is_file(), "missing {file}");
         }
@@ -400,6 +416,27 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dest.path().join("CLAUDE.md")).unwrap(),
             "# Rust Super Skills\n"
+        );
+    }
+
+    #[test]
+    fn codex_only_install_still_ships_portable_skills() {
+        let fixture = project_with_sources(Vec::new());
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Codex], false, false);
+        opts.dest = dest.path().to_path_buf();
+        let report = install(&fixture.project, &opts).unwrap();
+        assert!(report.ok());
+        assert!(dest.path().join("AGENTS.md").is_file());
+        assert!(
+            dest.path()
+                .join(".rust-super-skills/skills/rust-super-skills/SKILL.md")
+                .is_file()
+        );
+        assert!(
+            dest.path()
+                .join(".rust-super-skills/skills/rust-core/SKILL.md")
+                .is_file()
         );
     }
 

@@ -50,6 +50,13 @@
       "bytes": 12627,
       "crate_version": null
     },
+    "dioxus-docs-full": {
+      "fetched_at": "2026-12-08T17:20:34Z",
+      "hash": "cd0a1456b908d55925c2ff2abc4e9a1972d0bbe4acbb9f94a2bd09e2b47a5b24",
+      "files": 1,
+      "bytes": 1859396,
+      "crate_version": null
+    },
     "dioxus-repo": {
       "fetched_at": "2026-12-08T08:13:13Z",
       "hash": "241448b264e508f4810515b803c623cab15e398af229d3ab905ce75ff4eb02a1",

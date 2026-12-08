@@ -24,6 +24,10 @@ All notable changes to this project are documented here. The format follows
 - Context budget: `max_skill_lines` (default 500) enforced by `validate`.
 - License column in `references/INDEX.md`.
 - `/rust-sync` command adapter for OpenCode and Claude Code.
+- Portable `.rust-super-skills/skills/` tree installed for every target, so
+  Codex/Gemini/Cursor/Copilot installs are self-sufficient.
+- Dioxus full-text documentation source (`llms-full.txt`) so agents do not need
+  to leave the pack for server-function details.
 - `cargo doc` with `-D warnings` in the quality gate.
 - Full initial knowledge corpus: 22 sources, 655 files (5.3 MiB).
 

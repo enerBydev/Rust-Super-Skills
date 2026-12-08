@@ -22,10 +22,11 @@
 | meta | tokio-crate | 1 | 445.5 KiB | 2026-12-08T08:13:25Z | 1.54.1 | MIT |
 | tooling | clap | 1 | 1.8 KiB | 2026-12-08T08:13:19Z | - | MIT OR Apache-2.0 |
 | ui | dioxus-docs | 1 | 12.3 KiB | 2026-12-08T07:07:17Z | - | MIT OR Apache-2.0 |
+| ui | dioxus-docs-full | 1 | 1.8 MiB | 2026-12-08T17:20:34Z | - | MIT OR Apache-2.0 |
 | ui | dioxus-repo | 1 | 11.7 KiB | 2026-12-08T08:13:13Z | - | MIT OR Apache-2.0 |
 | ui | leptos-book | 60 | 440.5 KiB | 2026-12-08T08:13:14Z | - | MIT |
 | ui | wasm-bindgen | 154 | 402.2 KiB | 2026-12-08T08:13:21Z | - | MIT OR Apache-2.0 |
 | web | axum | 20 | 86.0 KiB | 2026-12-08T07:06:39Z | - | MIT |
 | web | serde | 1 | 4.3 KiB | 2026-12-08T08:13:09Z | - | MIT OR Apache-2.0 |
 
-Totals: 22 sources, 655 files, 5.3 MiB.
+Totals: 23 sources, 656 files, 7.1 MiB.
