@@ -24,6 +24,9 @@ cargo run -q -p ruststack -- eval
 echo "== lint =="
 cargo run -q -p ruststack -- lint
 
+echo "== scan =="
+cargo run -q -p ruststack -- scan --strict
+
 echo "== doc =="
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 

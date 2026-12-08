@@ -182,7 +182,7 @@ fn plan(project: &Project, options: &InstallOptions) -> Result<BTreeMap<PathBuf,
                 }
                 let relative = entry.path().strip_prefix(&references)?;
                 actions.insert(
-                    PathBuf::from("rust-super-skills-references").join(relative),
+                    PathBuf::from("references").join(relative),
                     fs::read(entry.path())?,
                 );
             }
@@ -414,10 +414,6 @@ mod tests {
         opts.dest = dest.path().to_path_buf();
         opts.with_references = true;
         install(&fixture.project, &opts).unwrap();
-        assert!(
-            dest.path()
-                .join("rust-super-skills-references/core/demo/doc.md")
-                .is_file()
-        );
+        assert!(dest.path().join("references/core/demo/doc.md").is_file());
     }
 }

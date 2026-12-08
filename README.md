@@ -35,6 +35,7 @@ cargo run -p ruststack -- status
 cargo run -p ruststack -- doctor
 cargo run -p ruststack -- eval
 cargo run -p ruststack -- lint
+cargo run -p ruststack -- scan --strict
 ```
 
 ## Estructura

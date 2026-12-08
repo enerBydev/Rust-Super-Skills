@@ -47,7 +47,8 @@ Then run `cargo run -p ruststack -- validate` and `fetch --source my-source`.
 
 Create `skills/<name>/SKILL.md`, add it to the router `related` list and to
 `evals/golden.toml`. Skills must answer: *when should an agent load this, and
-what should it do next?*
+what should it do next?* Rust code fences must parse (`lint` checks them with
+rustfmt); mark pseudo-code as ```text.
 
 ## Code of conduct
 

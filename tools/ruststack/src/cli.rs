@@ -110,6 +110,37 @@ pub enum Command {
         fail_on_drift: bool,
     },
 
+    /// Search the knowledge snapshot for a term.
+    Search {
+        /// Term to look for (case-insensitive).
+        query: String,
+        /// Restrict to a domain (core, async, web, ui, data, tooling, meta).
+        #[arg(long)]
+        domain: Option<String>,
+        /// Restrict to a source id.
+        #[arg(long)]
+        source: Option<String>,
+        /// Maximum hits (0 = all).
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+
+    /// Rank domain skills for a query using trigger metadata.
+    Route {
+        /// Task description.
+        query: String,
+        /// Maximum candidates (default follows the router's two-skill rule).
+        #[arg(long, default_value_t = 2)]
+        limit: usize,
+    },
+
+    /// Heuristically scan fetched knowledge for prompt-injection markers.
+    Scan {
+        /// Exit 1 when high-risk markers are found.
+        #[arg(long)]
+        strict: bool,
+    },
+
     /// Run deterministic golden evaluations.
     Eval,
 }
@@ -127,6 +158,9 @@ impl Command {
             Command::Feedback { .. } => "feedback",
             Command::Lint { .. } => "lint",
             Command::VersionDrift { .. } => "version-drift",
+            Command::Search { .. } => "search",
+            Command::Route { .. } => "route",
+            Command::Scan { .. } => "scan",
             Command::Eval => "eval",
         }
     }

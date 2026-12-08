@@ -73,8 +73,8 @@ docs/internal ── submodule ─► enerBydev/Rust-Super-Skills-docs.internal 
 
 - **Objetivo:** herramienta completa para el ciclo de vida del conocimiento.
 - **Entregables:** comandos `validate`, `fetch`, `index`, `install`, `status`,
-  `doctor`, `feedback`, `eval`; trazas `tracing`, métricas JSONL, reportes
-  `--json`.
+  `doctor`, `feedback`, `eval`, `lint`, `version-drift`, `search`, `route`,
+  `scan`; trazas `tracing`, métricas JSONL, reportes `--json`.
 - **Aceptación:** tests unitarios e integración verdes; `clippy -D warnings`;
   cada comando deja una línea de métricas.
 - **Verificación:** `cargo test --workspace`, `scripts/quality-gate.sh`.
@@ -103,8 +103,8 @@ docs/internal ── submodule ─► enerBydev/Rust-Super-Skills-docs.internal 
 - **Objetivo:** pipeline verificable en cada push.
 - **Entregables:** `evals/golden.toml`, `scripts/quality-gate.sh`,
   `.github/workflows/ci.yml` (fmt, clippy, tests, validate, index, eval, lint,
-  doc, doctor), `.github/workflows/sync.yml` (fetch + index + `SYNC_LOG.md` +
-  version-drift issue + PR), `SYNC_LOG.md`.
+  scan, doc, doctor), `.github/workflows/sync.yml` (fetch + index + `SYNC_LOG.md`
+  + version-drift issue + PR), `SYNC_LOG.md`.
 - **Aceptación:** CI ejecuta fmt + clippy + test + validate + index --check +
   eval + doctor; el workflow semanal abre PR con el diff de conocimiento.
 - **Verificación:** `scripts/quality-gate.sh` local y ejecución remota.

@@ -47,5 +47,8 @@ jobs:
       - name: Lint authored Markdown
         run: cargo run -q -p ruststack -- lint
 
+      - name: Scan fetched knowledge for injection markers
+        run: cargo run -q -p ruststack -- scan --strict
+
       - name: Doctor
         run: cargo run -q -p ruststack -- doctor

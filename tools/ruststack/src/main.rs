@@ -10,6 +10,9 @@ use ruststack::lint;
 use ruststack::metrics::MetricsRecorder;
 use ruststack::observability;
 use ruststack::project::Project;
+use ruststack::route;
+use ruststack::scan;
+use ruststack::search;
 use ruststack::status;
 use ruststack::validate;
 use ruststack::versions;
@@ -165,6 +168,8 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             metrics.incr("files_checked", report.files_checked as u64);
             metrics.incr("broken_links", report.broken_links.len() as u64);
             metrics.incr("fence_errors", report.fence_errors.len() as u64);
+            metrics.incr("snippet_errors", report.snippet_errors.len() as u64);
+            metrics.incr("snippets_checked", report.snippets_checked as u64);
             if cli.json {
                 emit_json(&report)?;
             } else {
@@ -189,6 +194,47 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             } else {
                 0
             })
+        }
+        Command::Search {
+            query,
+            domain,
+            source,
+            limit,
+        } => {
+            let options = search::SearchOptions {
+                query: query.clone(),
+                domain: domain.clone(),
+                source: source.clone(),
+                limit: *limit,
+            };
+            let report = search::run(project, &options)?;
+            metrics.incr("hits", report.hits.len() as u64);
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", search::render_human(&report));
+            }
+            Ok(0)
+        }
+        Command::Route { query, limit } => {
+            let report = route::run(project, query, *limit)?;
+            metrics.incr("candidates", report.candidates.len() as u64);
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", route::render_human(&report));
+            }
+            Ok(0)
+        }
+        Command::Scan { strict } => {
+            let report = scan::run(project)?;
+            metrics.incr("matches", report.high() as u64);
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", scan::render_human(&report));
+            }
+            Ok(if *strict && report.high() > 0 { 1 } else { 0 })
         }
         Command::Eval => {
             let report = eval::run(project)?;

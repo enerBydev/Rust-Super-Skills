@@ -25,18 +25,29 @@ pub struct LintReport {
     pub files_checked: usize,
     pub broken_links: Vec<BrokenLink>,
     pub fence_errors: Vec<String>,
+    pub snippet_errors: Vec<String>,
+    pub snippets_checked: usize,
+    pub warnings: Vec<String>,
     pub online_links_checked: usize,
 }
 
 impl LintReport {
     pub fn ok(&self) -> bool {
-        self.broken_links.is_empty() && self.fence_errors.is_empty()
+        self.broken_links.is_empty()
+            && self.fence_errors.is_empty()
+            && self.snippet_errors.is_empty()
     }
 }
 
 /// Lint every authored Markdown file in the pack.
 pub fn run(project: &Project, online: bool, transport: &dyn HttpTransport) -> Result<LintReport> {
     let mut report = LintReport::default();
+    let rustfmt_available = command_available("rustfmt");
+    if !rustfmt_available {
+        report
+            .warnings
+            .push("rustfmt not found: Rust snippet syntax checks were skipped".to_string());
+    }
     for path in authored_markdown(project) {
         report.files_checked += 1;
         let text = fs::read_to_string(&path)?;
@@ -45,9 +56,25 @@ pub fn run(project: &Project, online: bool, transport: &dyn HttpTransport) -> Re
             .unwrap_or(&path)
             .to_string_lossy()
             .into_owned();
-        check_file(&relative, &path, &text, online, transport, &mut report);
+        check_file(
+            &relative,
+            &path,
+            &text,
+            online,
+            transport,
+            rustfmt_available,
+            &mut report,
+        );
     }
     Ok(report)
+}
+
+fn command_available(program: &str) -> bool {
+    std::process::Command::new(program)
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
 }
 
 /// Hand-written Markdown: root docs, skills, adapters, evals, inbox, docs
@@ -101,40 +128,120 @@ fn authored_markdown(project: &Project) -> Vec<PathBuf> {
     files
 }
 
+struct OpenFence {
+    start: usize,
+    language: String,
+    body: String,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn check_file(
     relative: &str,
     path: &Path,
     text: &str,
     online: bool,
     transport: &dyn HttpTransport,
+    rustfmt_available: bool,
     report: &mut LintReport,
 ) {
-    let mut open_fence: Option<(usize, String)> = None;
+    let mut open_fence: Option<OpenFence> = None;
     for (offset, line) in text.lines().enumerate() {
         let number = offset + 1;
         let trimmed = line.trim_start();
         if let Some(rest) = trimmed.strip_prefix("```") {
             match open_fence.take() {
-                None => open_fence = Some((number, rest.trim().to_string())),
-                Some((start, language)) if rest.trim().is_empty() => {
-                    let _ = (start, language);
+                None => {
+                    open_fence = Some(OpenFence {
+                        start: number,
+                        language: rest.trim().to_string(),
+                        body: String::new(),
+                    });
                 }
-                Some(kept) => open_fence = Some(kept),
+                Some(fence) if rest.trim().is_empty() => {
+                    if rustfmt_available && is_rust_language(&fence.language) {
+                        check_rust_snippet(relative, fence.start + 1, &fence.body, report);
+                    }
+                }
+                Some(fence) => open_fence = Some(fence),
             }
             continue;
         }
-        if open_fence.is_some() {
-            continue;
-        }
-        for target in extract_links(&strip_inline_code(line)) {
-            check_target(relative, path, number, &target, online, transport, report);
+        match &mut open_fence {
+            Some(fence) => {
+                fence.body.push_str(line);
+                fence.body.push('\n');
+            }
+            None => {
+                for target in extract_links(&strip_inline_code(line)) {
+                    check_target(relative, path, number, &target, online, transport, report);
+                }
+            }
         }
     }
-    if let Some((start, language)) = open_fence {
+    if let Some(fence) = open_fence {
         report.fence_errors.push(format!(
-            "{relative}: unclosed code fence opened at line {start} ({language})"
+            "{relative}: unclosed code fence opened at line {} ({})",
+            fence.start, fence.language
         ));
     }
+}
+
+fn is_rust_language(language: &str) -> bool {
+    language
+        .split(',')
+        .next()
+        .map(str::trim)
+        .is_some_and(|tag| tag == "rust" || tag == "rs")
+}
+
+/// Syntax-check a Rust snippet with `rustfmt` (parse only, no name resolution).
+/// The snippet is wrapped in `fn main` unless it looks like a full crate.
+fn check_rust_snippet(file: &str, line: usize, body: &str, report: &mut LintReport) {
+    if body.trim().is_empty() {
+        return;
+    }
+    report.snippets_checked += 1;
+    let source = if body.contains("fn main(") || body.trim_start().starts_with("#![") {
+        body.to_string()
+    } else {
+        format!("fn main() {{\n{body}\n}}\n")
+    };
+    if let Err(error) = rustfmt_parses(&source) {
+        report.snippet_errors.push(format!(
+            "{file}: rust snippet at line {line} does not parse: {error}"
+        ));
+    }
+}
+
+fn rustfmt_parses(source: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new("rustfmt")
+        .args(["--edition", "2024", "--emit", "stdout"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("rustfmt unavailable: {error}"))?;
+    if let Some(stdin) = child.stdin.as_mut() {
+        stdin
+            .write_all(source.as_bytes())
+            .map_err(|error| error.to_string())?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Err(stderr
+        .lines()
+        .find(|line| line.starts_with("error"))
+        .unwrap_or("parse error")
+        .trim()
+        .to_string())
 }
 
 /// Drop inline code spans (between backticks) so examples like
@@ -227,11 +334,16 @@ pub fn render_human(report: &LintReport) -> String {
         String::new()
     };
     let mut out = format!(
-        "lint: {} files, {} broken links, {} fence errors{online}\n",
+        "lint: {} files, {} broken links, {} fence errors, {} snippet errors ({} snippets checked{online})\n",
         report.files_checked,
         report.broken_links.len(),
-        report.fence_errors.len()
+        report.fence_errors.len(),
+        report.snippet_errors.len(),
+        report.snippets_checked
     );
+    for warning in &report.warnings {
+        out.push_str(&format!("  [warn]  {warning}\n"));
+    }
     for link in &report.broken_links {
         out.push_str(&format!(
             "  [link]  {}:{} -> {} ({})\n",
@@ -240,6 +352,9 @@ pub fn render_human(report: &LintReport) -> String {
     }
     for fence in &report.fence_errors {
         out.push_str(&format!("  [fence] {fence}\n"));
+    }
+    for snippet in &report.snippet_errors {
+        out.push_str(&format!("  [snippet] {snippet}\n"));
     }
     out
 }
@@ -313,5 +428,34 @@ mod tests {
         assert!(targets.is_empty(), "{targets:?}");
         let targets = extract_links(&strip_inline_code("`code` then [real](file.md)"));
         assert_eq!(targets, vec!["file.md"]);
+    }
+
+    #[test]
+    fn detects_invalid_rust_snippets() {
+        if !command_available("rustfmt") {
+            return;
+        }
+        let fixture = project_with_sources(Vec::new());
+        std::fs::write(
+            fixture.project.path("skills/rust-core/notes.md"),
+            "```rust\nlet x = ;\n```\n",
+        )
+        .unwrap();
+        let report = run(&fixture.project, false, &FailTransport).unwrap();
+        assert_eq!(report.snippet_errors.len(), 1, "{report:?}");
+        assert!(!report.ok());
+    }
+
+    #[test]
+    fn ignores_non_rust_fences_for_snippets() {
+        let fixture = project_with_sources(Vec::new());
+        std::fs::write(
+            fixture.project.path("skills/rust-core/notes.md"),
+            "```text\nlet x = ;\n```\n",
+        )
+        .unwrap();
+        let report = run(&fixture.project, false, &FailTransport).unwrap();
+        assert!(report.ok(), "{report:?}");
+        assert_eq!(report.snippets_checked, 0);
     }
 }

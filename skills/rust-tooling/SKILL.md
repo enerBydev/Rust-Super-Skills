@@ -60,6 +60,9 @@ item and add a reason:
 
 ```rust
 #[allow(clippy::too_many_arguments, reason = "builder is generated API")]
+fn generated_builder(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8) {
+    let _ = (a, b, c, d, e, f, g, h);
+}
 ```
 
 ## Release profile

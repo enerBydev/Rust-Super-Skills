@@ -31,6 +31,9 @@ jobs:
       - name: Regenerate index
         run: cargo run -q -p ruststack -- index
 
+      - name: Scan fetched knowledge (advisory)
+        run: cargo run -q -p ruststack -- scan
+
       - name: Capture previous lockfile
         run: git show HEAD:.ruststack/lock.json > /tmp/base-lock.json || printf '{"version":1,"sources":{}}' > /tmp/base-lock.json
 

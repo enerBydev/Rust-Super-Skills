@@ -28,10 +28,14 @@ Entry point for the Rust fullstack knowledge pack. Load this first, then load
 ## Loading protocol
 
 1. Pick the domain skill from the table (one, or two when the task crosses
-   boundaries, e.g. Dioxus + Axum).
+   boundaries, e.g. Dioxus + Axum). `requires` lists prerequisite *knowledge*
+   for a task, not skills to load transitively: never exceed two loaded skills.
 2. If `references/` exists in the knowledge pack, prefer it for API-specific
    details: `rg -n "<topic>" references/INDEX.md` then read the matching file.
    References are a snapshot: check the fetched date in `INDEX.md`.
+   If the `ruststack` binary is available, prefer its deterministic helpers:
+   `ruststack search <term>` to locate API details and
+   `ruststack route "<task>"` to confirm which skill to load.
 3. If the reference is missing or stale, fall back to the official source
    (docs.rs, the crate repository) and say that you did.
 4. Cite the source id (e.g. `dioxus-docs`) when you rely on fetched knowledge.

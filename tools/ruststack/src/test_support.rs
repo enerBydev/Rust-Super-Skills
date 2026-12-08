@@ -30,7 +30,7 @@ pub fn project_with_sources(sources: Vec<Source>) -> Fixture {
     fs::create_dir_all(root.join("skills/rust-core")).unwrap();
     fs::write(
         root.join("skills/rust-core/SKILL.md"),
-        "---\nname: rust-core\ndescription: core skill\ntriggers: [rust]\n---\n# Core\n",
+        "---\nname: rust-core\ndescription: core skill\ntriggers: [rust, borrow checker, error]\n---\n# Core\n",
     )
     .unwrap();
     fs::create_dir_all(root.join("adapters/cursor")).unwrap();

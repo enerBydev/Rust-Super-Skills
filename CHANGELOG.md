@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `ruststack search <query>`: full-text retrieval over the knowledge snapshot
+  with domain/source filters.
+- `ruststack route <query>`: deterministic skill ranking from trigger
+  metadata (same decision as the router table).
+- `ruststack scan [--strict]`: heuristic prompt-injection marker scan of
+  fetched knowledge, wired into the CI gate.
+- Rust snippet syntax validation in `lint` via `rustfmt` (parse-only).
 - `ruststack lint [--online]`: local Markdown link checker and code-fence
   validator for authored content.
 - `ruststack version-drift --base <lock> [--fail-on-drift]`: SemVer
