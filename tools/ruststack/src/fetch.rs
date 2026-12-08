@@ -53,6 +53,7 @@ pub struct FetchOptions {
     pub dry_run: bool,
     pub offline: bool,
     pub allow_partial: bool,
+    pub report: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -299,6 +300,11 @@ pub fn run(
 
     if !options.dry_run {
         lock.save(&project.lock_path())?;
+        if let Some(path) = &options.report
+            && (report.fetched() > 0 || report.failures() > 0)
+        {
+            append_report(path, &report)?;
+        }
     }
     metrics.incr("sources_fetched", report.fetched() as u64);
     metrics.incr("sources_failed", report.failures() as u64);
@@ -339,6 +345,49 @@ pub fn render_human(report: &FetchReport) -> String {
         out.push('\n');
     }
     out
+}
+
+/// Append a Markdown entry to a sync log (used by CI with `SYNC_LOG.md`).
+pub fn append_report(path: &Path, report: &FetchReport) -> Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut text = format!(
+        "\n## {}\n\n- {} fetched, {} unchanged, {} failed ({} files, {})\n",
+        now_iso(),
+        report.fetched(),
+        report.unchanged(),
+        report.failures(),
+        report.files,
+        crate::index::human_bytes(report.bytes)
+    );
+    for outcome in &report.outcomes {
+        let state = match outcome.status {
+            FetchStatus::Fetched => "fetched",
+            FetchStatus::Unchanged => "unchanged",
+            FetchStatus::Skipped => "skipped",
+            FetchStatus::Failed => "failed",
+        };
+        text.push_str(&format!(
+            "- [{state}] `{}` ({})",
+            outcome.id, outcome.domain
+        ));
+        if let Some(version) = &outcome.crate_version {
+            text.push_str(&format!(" version {version}"));
+        }
+        if let Some(message) = &outcome.message {
+            text.push_str(&format!(" - {message}"));
+        }
+        text.push('\n');
+    }
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| format!("opening sync log {}", path.display()))?;
+    file.write_all(text.as_bytes())
+        .with_context(|| format!("appending sync log {}", path.display()))
 }
 
 fn fetch_raw_git(
@@ -764,6 +813,31 @@ mod tests {
         assert_eq!(report.outcomes[0].status, FetchStatus::Skipped);
         assert!(!fixture.project.lock_path().exists());
         assert!(!fixture.project.references_dir().exists());
+    }
+
+    #[test]
+    fn report_option_appends_a_markdown_entry() {
+        let fixture = project_with_sources(vec![http_source("demo")]);
+        let transport = FakeTransport {
+            body: b"x".to_vec(),
+        };
+        let log = fixture.project.path("SYNC_LOG.md");
+        let options = FetchOptions {
+            report: Some(log.clone()),
+            ..FetchOptions::default()
+        };
+        let mut first = metrics();
+        run(&fixture.project, &options, &transport, &mut first).unwrap();
+        let content = fs::read_to_string(&log).unwrap();
+        assert!(content.contains("## "), "{content}");
+        assert!(content.contains("`demo` (core)"), "{content}");
+        assert!(content.contains("1 fetched"), "{content}");
+
+        // A second run is unchanged: the log must not grow with noise.
+        let mut second = metrics();
+        run(&fixture.project, &options, &transport, &mut second).unwrap();
+        let content_after = fs::read_to_string(&log).unwrap();
+        assert_eq!(content, content_after);
     }
 
     #[test]

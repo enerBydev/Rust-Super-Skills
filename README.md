@@ -34,6 +34,7 @@ cargo run -p ruststack -- install --target all --dest /tmp/agents
 cargo run -p ruststack -- status
 cargo run -p ruststack -- doctor
 cargo run -p ruststack -- eval
+cargo run -p ruststack -- lint
 ```
 
 ## Estructura

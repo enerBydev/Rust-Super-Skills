@@ -1,6 +1,20 @@
 {
   "version": 1,
   "sources": {
+    "anyhow": {
+      "fetched_at": "2026-12-08T08:13:04Z",
+      "hash": "f2d1c41dcc231925f2bb600e2fef749e332c2a489495345a642f6447822a5e63",
+      "files": 1,
+      "bytes": 6059,
+      "crate_version": null
+    },
+    "async-book": {
+      "fetched_at": "2026-12-08T08:13:05Z",
+      "hash": "46bd740f8c9bacb65ca2c93c96f16c2eb65b192b45209dac101044cf46ecf733",
+      "files": 47,
+      "bytes": 247959,
+      "crate_version": null
+    },
     "axum": {
       "fetched_at": "2026-12-08T07:06:39Z",
       "hash": "e33458173b3fd92c37bd818faf149204276628c23912ec4e58a1268ee1d9b54c",
@@ -8,9 +22,23 @@
       "bytes": 88106,
       "crate_version": null
     },
+    "axum-crate": {
+      "fetched_at": "2026-12-08T08:13:25Z",
+      "hash": "b3c18ab11262c5a5e6aecf11062991039ea4445b30c66769f7d3c84b9a73ca67",
+      "files": 1,
+      "bytes": 194391,
+      "crate_version": "0.8.9"
+    },
+    "clap": {
+      "fetched_at": "2026-12-08T08:13:19Z",
+      "hash": "8c56a4ab60572485c48913136efa4b5d0c3ddbbec975ceb379b83794f99311dd",
+      "files": 1,
+      "bytes": 1819,
+      "crate_version": null
+    },
     "dioxus-crate": {
-      "fetched_at": "2026-12-08T07:06:40Z",
-      "hash": "4c1b808caedc6cbea788908f6f8d6587d16e73043f6b4e18861336240f678e3b",
+      "fetched_at": "2026-12-08T08:13:24Z",
+      "hash": "6640848af286166dfc7efbbd09763dbc6ac36404aa1803cd200dd72c20794903",
       "files": 1,
       "bytes": 162621,
       "crate_version": "0.7.10"
@@ -22,11 +50,109 @@
       "bytes": 12627,
       "crate_version": null
     },
+    "dioxus-repo": {
+      "fetched_at": "2026-12-08T08:13:13Z",
+      "hash": "241448b264e508f4810515b803c623cab15e398af229d3ab905ce75ff4eb02a1",
+      "files": 1,
+      "bytes": 11962,
+      "crate_version": null
+    },
+    "leptos-book": {
+      "fetched_at": "2026-12-08T08:13:14Z",
+      "hash": "77e9e95f0a067027eb8178a2d63e252b712113feb12a915832ca385735d18a40",
+      "files": 60,
+      "bytes": 451100,
+      "crate_version": null
+    },
+    "polars": {
+      "fetched_at": "2026-12-08T08:13:18Z",
+      "hash": "68d09d79659b1eb1b9538417defc99916d9918319d2d24cd80d878c3f33ddcf6",
+      "files": 1,
+      "bytes": 7202,
+      "crate_version": null
+    },
     "rust-blog": {
       "fetched_at": "2026-12-08T07:06:40Z",
       "hash": "1b6a7d021b9edb918e840fb0fd0cdac18773934173f902fc1d1142435200e4ec",
       "files": 1,
       "bytes": 165413,
+      "crate_version": null
+    },
+    "rust-book": {
+      "fetched_at": "2026-12-08T08:13:00Z",
+      "hash": "79465890038c14538560fe00045f08da90f8405c0a7865ac84695296ddd3844b",
+      "files": 112,
+      "bytes": 1221420,
+      "crate_version": null
+    },
+    "rust-embedded-book": {
+      "fetched_at": "2026-12-08T08:13:23Z",
+      "hash": "0e3549d4fe43cd57cdf0ed630599ae360af2251af51faf2aaccd17c603ef3838",
+      "files": 45,
+      "bytes": 219920,
+      "crate_version": null
+    },
+    "rust-reference": {
+      "fetched_at": "2026-12-08T08:13:01Z",
+      "hash": "6c49a8c02d013408634f8a0f9822ba0649169aa87f67db37c76335d49643b489",
+      "files": 121,
+      "bytes": 1139032,
+      "crate_version": null
+    },
+    "rustonomicon": {
+      "fetched_at": "2026-12-08T08:13:02Z",
+      "hash": "6f9ad646e8c2cfea5b1f271571b59bd85505e91ba1619bb433015052e934f181",
+      "files": 64,
+      "bytes": 309289,
+      "crate_version": null
+    },
+    "serde": {
+      "fetched_at": "2026-12-08T08:13:09Z",
+      "hash": "2b83776f30886c3dfcc70a01f6883ee4d59a73260cf151ba312ef63528e1bfe0",
+      "files": 1,
+      "bytes": 4358,
+      "crate_version": null
+    },
+    "sqlx": {
+      "fetched_at": "2026-12-08T08:13:10Z",
+      "hash": "f5e6cb4098f45a9bb907c5e0593e3906e26921efb1b7ce77a7220aceaae1294b",
+      "files": 1,
+      "bytes": 19383,
+      "crate_version": null
+    },
+    "this-week-in-rust": {
+      "fetched_at": "2026-12-08T08:13:23Z",
+      "hash": "85ef33640e577c0f898e926b3331a31358c8d3722cf572e7600fae5033abbc34",
+      "files": 1,
+      "bytes": 190354,
+      "crate_version": null
+    },
+    "thiserror": {
+      "fetched_at": "2026-12-08T08:13:03Z",
+      "hash": "40fea966d58252e19571c5adb7131c1fc05fda33fbc2eceeb453ee8d6f2f4abd",
+      "files": 1,
+      "bytes": 7465,
+      "crate_version": null
+    },
+    "tokio-crate": {
+      "fetched_at": "2026-12-08T08:13:25Z",
+      "hash": "5e78a8ee0cf06b1984d49f215113b8a9f70dbe03020c187fed5ad87652b3906b",
+      "files": 1,
+      "bytes": 456170,
+      "crate_version": "1.54.1"
+    },
+    "tokio-tutorial": {
+      "fetched_at": "2026-12-08T08:13:06Z",
+      "hash": "fc3119af6a8148bcdf4eb71aadf0ff2da39010f1c4143d148fbf92c720215ecf",
+      "files": 19,
+      "bytes": 212097,
+      "crate_version": null
+    },
+    "wasm-bindgen": {
+      "fetched_at": "2026-12-08T08:13:21Z",
+      "hash": "8a2bfcc2077f86658fee41efc73d4012046777d6d36838114cd86eecc5a732c0",
+      "files": 154,
+      "bytes": 411880,
       "crate_version": null
     }
   }

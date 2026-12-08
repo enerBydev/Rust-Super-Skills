@@ -102,7 +102,9 @@ docs/internal ── submodule ─► enerBydev/Rust-Super-Skills-docs.internal 
 
 - **Objetivo:** pipeline verificable en cada push.
 - **Entregables:** `evals/golden.toml`, `scripts/quality-gate.sh`,
-  `.github/workflows/ci.yml`, `.github/workflows/sync.yml`.
+  `.github/workflows/ci.yml` (fmt, clippy, tests, validate, index, eval, lint,
+  doc, doctor), `.github/workflows/sync.yml` (fetch + index + `SYNC_LOG.md` +
+  version-drift issue + PR), `SYNC_LOG.md`.
 - **Aceptación:** CI ejecuta fmt + clippy + test + validate + index --check +
   eval + doctor; el workflow semanal abre PR con el diff de conocimiento.
 - **Verificación:** `scripts/quality-gate.sh` local y ejecución remota.
@@ -122,7 +124,7 @@ docs/internal ── submodule ─► enerBydev/Rust-Super-Skills-docs.internal 
 | **Medir** | métricas JSONL por ejecución (`duración`, contadores, errores) | `.ruststack/metrics.jsonl` |
 | **Trazar** | spans `tracing` por comando y por fuente (`RUSTSTACK_LOG`) | stderr estructurado |
 | **Observar** | reportes `--json`, `INDEX.md`, `status` de frescura y versiones de crates | stdout + lockfile |
-| **Testear** | unit + integración + evals + quality gate | `cargo test`, `ruststack eval` |
+| **Testear** | unit + integración + evals + lint + quality gate | `cargo test`, `ruststack eval`, `ruststack lint` |
 
 ## 6. Pipeline de conocimiento
 
@@ -134,12 +136,12 @@ docs/internal ── submodule ─► enerBydev/Rust-Super-Skills-docs.internal 
 
 ## 7. Definition of Done (MVP)
 
-- [ ] `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` verdes.
-- [ ] `ruststack validate`, `index --check`, `eval`, `doctor` verdes.
-- [ ] Instalación funcional para los 6 destinos de agente.
-- [ ] Submódulos de documentación con contenido y commits publicados.
-- [ ] CI y workflow de sincronización versionados.
-- [ ] Repo público con tag `v0.1.0`.
+- [x] `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` verdes.
+- [x] `ruststack validate`, `index --check`, `eval`, `lint`, `doctor` verdes.
+- [x] Instalación funcional para los 6 destinos de agente.
+- [x] Submódulos de documentación con contenido y commits publicados.
+- [x] CI y workflow de sincronización versionados.
+- [x] Repo público con tag `v0.1.0`.
 
 ## 8. Riesgos y mitigaciones
 

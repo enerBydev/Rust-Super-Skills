@@ -44,5 +44,8 @@ jobs:
       - name: Golden evals
         run: cargo run -q -p ruststack -- eval
 
+      - name: Lint authored Markdown
+        run: cargo run -q -p ruststack -- lint
+
       - name: Doctor
         run: cargo run -q -p ruststack -- doctor

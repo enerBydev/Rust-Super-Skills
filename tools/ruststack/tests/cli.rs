@@ -94,6 +94,7 @@ fn install_into_explicit_destination() {
     );
     assert!(dest.path().join("CLAUDE.md").is_file());
     assert!(dest.path().join(".claude/skills/dioxus/SKILL.md").is_file());
+    assert!(dest.path().join(".claude/commands/rust-sync.md").is_file());
 }
 
 #[test]

@@ -6,11 +6,13 @@ use ruststack::feedback;
 use ruststack::fetch::{self, FetchOptions, UreqTransport};
 use ruststack::index;
 use ruststack::install::{self, InstallOptions, Target};
+use ruststack::lint;
 use ruststack::metrics::MetricsRecorder;
 use ruststack::observability;
 use ruststack::project::Project;
 use ruststack::status;
 use ruststack::validate;
+use ruststack::versions;
 
 fn main() -> std::process::ExitCode {
     observability::init();
@@ -58,12 +60,14 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             dry_run,
             offline,
             allow_partial,
+            report,
         } => {
             let options = FetchOptions {
                 sources: source.clone(),
                 dry_run: *dry_run,
                 offline: *offline,
                 allow_partial: *allow_partial,
+                report: report.clone(),
             };
             let report = fetch::run(project, &options, &UreqTransport, metrics)?;
             if cli.json {
@@ -155,6 +159,36 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 println!("feedback recorded in {}", path.display());
             }
             Ok(0)
+        }
+        Command::Lint { online } => {
+            let report = lint::run(project, *online, &UreqTransport)?;
+            metrics.incr("files_checked", report.files_checked as u64);
+            metrics.incr("broken_links", report.broken_links.len() as u64);
+            metrics.incr("fence_errors", report.fence_errors.len() as u64);
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", lint::render_human(&report));
+            }
+            Ok(if report.ok() { 0 } else { 1 })
+        }
+        Command::VersionDrift {
+            base,
+            fail_on_drift,
+        } => {
+            let report = versions::run(project, base)?;
+            metrics.incr("crates_checked", report.checked as u64);
+            metrics.incr("version_drifts", report.drifts.len() as u64);
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", versions::render_human(&report));
+            }
+            Ok(if *fail_on_drift && report.has_drift() {
+                1
+            } else {
+                0
+            })
         }
         Command::Eval => {
             let report = eval::run(project)?;

@@ -21,6 +21,12 @@ cargo run -q -p ruststack -- index --check
 echo "== eval =="
 cargo run -q -p ruststack -- eval
 
+echo "== lint =="
+cargo run -q -p ruststack -- lint
+
+echo "== doc =="
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+
 echo "== doctor =="
 cargo run -q -p ruststack -- doctor
 

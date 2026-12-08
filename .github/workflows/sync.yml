@@ -26,10 +26,27 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Fetch canonical knowledge
-        run: cargo run -q -p ruststack -- fetch --allow-partial
+        run: cargo run -q -p ruststack -- fetch --allow-partial --report SYNC_LOG.md
 
       - name: Regenerate index
         run: cargo run -q -p ruststack -- index
+
+      - name: Capture previous lockfile
+        run: git show HEAD:.ruststack/lock.json > /tmp/base-lock.json || printf '{"version":1,"sources":{}}' > /tmp/base-lock.json
+
+      - name: Detect crate version drift
+        id: drift
+        continue-on-error: true
+        run: cargo run -q -p ruststack -- version-drift --base /tmp/base-lock.json --fail-on-drift
+
+      - name: Open version review issue
+        if: steps.drift.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue create \
+            --title "chore: Rust ecosystem version drift detected" \
+            --body "The knowledge sync detected a new compatibility line for a tracked crate. Review pinned documentation (e.g. dioxus-docs) and sources/sources.toml. See the sync PR and SYNC_LOG.md."
 
       - name: Open PR when knowledge changed
         env:

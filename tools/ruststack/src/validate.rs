@@ -19,6 +19,7 @@ pub const REQUIRED_ADAPTERS: &[&str] = &[
     "adapters/GEMINI.md",
     "adapters/cursor/rust-super-skills.mdc",
     "adapters/copilot/copilot-instructions.md",
+    "adapters/commands/rust-sync.md",
 ];
 
 /// Result of a validation run, serializable for `--json`.
@@ -68,6 +69,12 @@ pub fn validate(project: &Project) -> Result<ValidateReport> {
                 continue;
             }
             let text = fs::read_to_string(&skill_file)?;
+            check_line_budget(
+                project,
+                &format!("skills/{name}/SKILL.md"),
+                &text,
+                &mut report,
+            );
             match frontmatter::parse(&text) {
                 Ok(fm) => {
                     if fm.str("name") != Some(name.as_str()) {
@@ -158,6 +165,7 @@ fn validate_router(
         return Ok(());
     }
     let text = fs::read_to_string(&router)?;
+    check_line_budget(project, "SKILL.md", &text, report);
     match frontmatter::parse(&text) {
         Ok(fm) => {
             if fm.str("name") != Some(ROUTER_NAME) {
@@ -197,6 +205,22 @@ fn validate_router(
     Ok(())
 }
 
+/// Enforce the context-budget rule: a skill that grows past the budget must
+/// move detail into `references/`.
+fn check_line_budget(project: &Project, label: &str, text: &str, report: &mut ValidateReport) {
+    let max = project.sources.settings.max_skill_lines;
+    let lines = text.lines().count() as u64;
+    if lines > max {
+        report.errors.push(format!(
+            "{label}: {lines} lines exceeds max_skill_lines ({max}); move detail to references/"
+        ));
+    } else if lines * 5 > max * 3 {
+        report.warnings.push(format!(
+            "{label}: {lines} lines is close to the {max}-line budget"
+        ));
+    }
+}
+
 /// Human-readable rendering shared by the CLI and tests.
 pub fn render_human(report: &ValidateReport) -> String {
     let mut out = format!(
@@ -213,4 +237,35 @@ pub fn render_human(report: &ValidateReport) -> String {
         out.push_str(&format!("  [warn]  {warning}\n"));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::project_with_sources;
+
+    #[test]
+    fn accepts_the_fixture_contract() {
+        let fixture = project_with_sources(Vec::new());
+        let report = validate(&fixture.project).unwrap();
+        assert!(report.ok(), "{:?}", report.errors);
+    }
+
+    #[test]
+    fn enforces_the_skill_line_budget() {
+        let fixture = project_with_sources(Vec::new());
+        let path = fixture.project.path("skills/rust-core/SKILL.md");
+        let mut content = std::fs::read_to_string(&path).unwrap();
+        content.push_str(&"\nline\n".repeat(600));
+        std::fs::write(&path, content).unwrap();
+        let report = validate(&fixture.project).unwrap();
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| error.contains("max_skill_lines")),
+            "{:?}",
+            report.errors
+        );
+    }
 }

@@ -17,6 +17,7 @@ lock_file = ".ruststack/lock.json"
 metrics_file = ".ruststack/metrics.jsonl"
 stale_after_days = 60
 max_file_bytes = 2000000
+max_skill_lines = 500
 
 # ── Core language ────────────────────────────────────────────────────────────
 

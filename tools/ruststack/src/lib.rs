@@ -17,11 +17,13 @@ pub mod fetch;
 pub mod frontmatter;
 pub mod index;
 pub mod install;
+pub mod lint;
 pub mod metrics;
 pub mod observability;
 pub mod project;
 pub mod status;
 pub mod validate;
+pub mod versions;
 
 #[cfg(test)]
 mod test_support;

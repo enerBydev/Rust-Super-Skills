@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ruststack lint [--online]`: local Markdown link checker and code-fence
+  validator for authored content.
+- `ruststack version-drift --base <lock> [--fail-on-drift]`: SemVer
+  compatibility-line drift, wired into the sync workflow as an automatic issue.
+- `fetch --report <path>`: Markdown summary appended to `SYNC_LOG.md` only when
+  sources changed or failed.
+- Context budget: `max_skill_lines` (default 500) enforced by `validate`.
+- License column in `references/INDEX.md`.
+- `/rust-sync` command adapter for OpenCode and Claude Code.
+- `cargo doc` with `-D warnings` in the quality gate.
+- Full initial knowledge corpus: 22 sources, 655 files (5.3 MiB).
+
 ## [0.1.0] - 2026-12-08
 
 ### Added

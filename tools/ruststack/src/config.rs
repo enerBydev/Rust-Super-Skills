@@ -53,6 +53,9 @@ impl SourcesFile {
         if self.settings.max_file_bytes == 0 {
             errors.push("settings.max_file_bytes must be greater than zero".to_string());
         }
+        if self.settings.max_skill_lines == 0 {
+            errors.push("settings.max_skill_lines must be greater than zero".to_string());
+        }
 
         for source in &self.sources {
             if source.id.trim().is_empty() {
@@ -134,6 +137,7 @@ pub struct Settings {
     pub metrics_file: String,
     pub stale_after_days: u64,
     pub max_file_bytes: u64,
+    pub max_skill_lines: u64,
 }
 
 impl Default for Settings {
@@ -145,6 +149,7 @@ impl Default for Settings {
             metrics_file: ".ruststack/metrics.jsonl".to_string(),
             stale_after_days: 60,
             max_file_bytes: 2_000_000,
+            max_skill_lines: 500,
         }
     }
 }

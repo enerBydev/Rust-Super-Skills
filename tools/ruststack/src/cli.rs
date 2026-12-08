@@ -43,6 +43,9 @@ pub enum Command {
         /// Keep going (exit 0) when some sources fail.
         #[arg(long)]
         allow_partial: bool,
+        /// Append a Markdown summary to this file (SYNC_LOG.md in CI).
+        #[arg(long)]
+        report: Option<PathBuf>,
     },
 
     /// Generate or verify references/INDEX.md and llms.txt.
@@ -90,6 +93,23 @@ pub enum Command {
         kind: String,
     },
 
+    /// Lint authored Markdown: local links and fenced code blocks.
+    Lint {
+        /// Also check external http(s) links (network).
+        #[arg(long)]
+        online: bool,
+    },
+
+    /// Report crate version drift against a baseline lockfile.
+    VersionDrift {
+        /// Baseline lockfile (e.g. `git show HEAD:.ruststack/lock.json`).
+        #[arg(long)]
+        base: PathBuf,
+        /// Exit 1 when a compatibility line changed.
+        #[arg(long)]
+        fail_on_drift: bool,
+    },
+
     /// Run deterministic golden evaluations.
     Eval,
 }
@@ -105,6 +125,8 @@ impl Command {
             Command::Status { .. } => "status",
             Command::Doctor => "doctor",
             Command::Feedback { .. } => "feedback",
+            Command::Lint { .. } => "lint",
+            Command::VersionDrift { .. } => "version-drift",
             Command::Eval => "eval",
         }
     }

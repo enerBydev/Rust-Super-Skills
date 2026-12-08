@@ -201,16 +201,30 @@ fn skills_root(target: Target) -> Option<&'static str> {
 
 fn adapter_files(project: &Project, target: Target) -> Vec<(PathBuf, PathBuf)> {
     match target {
-        Target::Opencode | Target::Codex => {
-            vec![(
+        Target::Opencode => vec![
+            (
                 PathBuf::from("AGENTS.md"),
                 project.path("adapters/AGENTS.md"),
-            )]
-        }
-        Target::Claude => vec![(
-            PathBuf::from("CLAUDE.md"),
-            project.path("adapters/CLAUDE.md"),
+            ),
+            (
+                PathBuf::from(".opencode/command/rust-sync.md"),
+                project.path("adapters/commands/rust-sync.md"),
+            ),
+        ],
+        Target::Codex => vec![(
+            PathBuf::from("AGENTS.md"),
+            project.path("adapters/AGENTS.md"),
         )],
+        Target::Claude => vec![
+            (
+                PathBuf::from("CLAUDE.md"),
+                project.path("adapters/CLAUDE.md"),
+            ),
+            (
+                PathBuf::from(".claude/commands/rust-sync.md"),
+                project.path("adapters/commands/rust-sync.md"),
+            ),
+        ],
         Target::Gemini => vec![(
             PathBuf::from("GEMINI.md"),
             project.path("adapters/GEMINI.md"),
@@ -344,6 +358,8 @@ mod tests {
             "GEMINI.md",
             ".cursor/rules/rust-super-skills.mdc",
             ".github/copilot-instructions.md",
+            ".opencode/command/rust-sync.md",
+            ".claude/commands/rust-sync.md",
         ] {
             assert!(dest.path().join(file).is_file(), "missing {file}");
         }
