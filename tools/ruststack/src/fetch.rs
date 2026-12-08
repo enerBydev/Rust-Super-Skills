@@ -25,16 +25,38 @@ pub trait HttpTransport {
     fn get(&self, url: &str) -> Result<Vec<u8>>;
 }
 
-/// Real transport with an identifying user agent (crates.io requires one).
-pub struct UreqTransport;
+/// Real transport with an identifying user agent (crates.io requires one),
+/// a per-request timeout and bounded retries with exponential backoff.
+pub struct UreqTransport {
+    pub attempts: u32,
+    pub timeout: std::time::Duration,
+    pub backoff: std::time::Duration,
+}
+
+impl Default for UreqTransport {
+    fn default() -> Self {
+        Self {
+            attempts: 3,
+            timeout: std::time::Duration::from_secs(30),
+            backoff: std::time::Duration::from_millis(300),
+        }
+    }
+}
 
 impl HttpTransport for UreqTransport {
     fn get(&self, url: &str) -> Result<Vec<u8>> {
+        retry(|| self.attempt(url), self.attempts, self.backoff)
+    }
+}
+
+impl UreqTransport {
+    fn attempt(&self, url: &str) -> Result<Vec<u8>> {
         let response = ureq::get(url)
             .set(
                 "User-Agent",
                 "ruststack/0.1 (+https://github.com/enerBydev/Rust-Super-Skills)",
             )
+            .timeout(self.timeout)
             .call()
             .with_context(|| format!("GET {url}"))?;
         let mut bytes = Vec::new();
@@ -44,6 +66,29 @@ impl HttpTransport for UreqTransport {
             .with_context(|| format!("reading response body from {url}"))?;
         Ok(bytes)
     }
+}
+
+/// Retry an operation with exponential backoff, returning the last error.
+pub fn retry<T>(
+    mut operation: impl FnMut() -> Result<T>,
+    attempts: u32,
+    backoff: std::time::Duration,
+) -> Result<T> {
+    let attempts = attempts.max(1);
+    let mut last_error = None;
+    for attempt in 1..=attempts {
+        match operation() {
+            Ok(value) => return Ok(value),
+            Err(error) => {
+                tracing::warn!(attempt, attempts, error = %error, "attempt failed");
+                last_error = Some(error);
+                if attempt < attempts && !backoff.is_zero() {
+                    std::thread::sleep(backoff * 2u32.pow(attempt - 1));
+                }
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| anyhow::anyhow!("retry: no attempt executed")))
 }
 
 /// Options for one `fetch` invocation.
@@ -73,6 +118,10 @@ pub struct SourceOutcome {
     pub status: FetchStatus,
     pub files: u64,
     pub bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_files: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub crate_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -198,6 +247,8 @@ pub fn run(
             files: 0,
             bytes: 0,
             crate_version: None,
+            previous_files: None,
+            previous_bytes: None,
             message: None,
         };
         if !source.enabled {
@@ -245,9 +296,9 @@ pub fn run(
 
         match fetched {
             Ok(data) => {
-                let unchanged = lock
-                    .sources
-                    .get(&source.id)
+                let previous = lock.sources.get(&source.id).cloned();
+                let unchanged = previous
+                    .as_ref()
                     .map(|entry| entry.hash == data.hash)
                     .unwrap_or(false);
                 let (status, message) = if unchanged {
@@ -276,6 +327,8 @@ pub fn run(
                     status,
                     files: data.files,
                     bytes: data.bytes,
+                    previous_files: previous.as_ref().map(|entry| entry.files),
+                    previous_bytes: previous.as_ref().map(|entry| entry.bytes),
                     crate_version: data.crate_version,
                     message,
                     ..base
@@ -339,6 +392,14 @@ pub fn render_human(report: &FetchReport) -> String {
         if let Some(version) = &outcome.crate_version {
             out.push_str(&format!(", version {version}"));
         }
+        if let (Some(previous_files), Some(previous_bytes)) =
+            (outcome.previous_files, outcome.previous_bytes)
+        {
+            out.push_str(&format!(
+                " (was {previous_files} files, {})",
+                crate::index::human_bytes(previous_bytes)
+            ));
+        }
         if let Some(message) = &outcome.message {
             out.push_str(&format!(" - {message}"));
         }
@@ -375,6 +436,14 @@ pub fn append_report(path: &Path, report: &FetchReport) -> Result<()> {
         ));
         if let Some(version) = &outcome.crate_version {
             text.push_str(&format!(" version {version}"));
+        }
+        if let (Some(previous_files), Some(previous_bytes)) =
+            (outcome.previous_files, outcome.previous_bytes)
+        {
+            text.push_str(&format!(
+                " (was {previous_files} files, {})",
+                crate::index::human_bytes(previous_bytes)
+            ));
         }
         if let Some(message) = &outcome.message {
             text.push_str(&format!(" - {message}"));
@@ -476,9 +545,6 @@ fn fetch_raw_git(
     let staging = staging_dir(&dest_root, &source.id);
     reset_dir(&staging)?;
 
-    let mut hasher = Sha256::new();
-    let mut files = 0u64;
-    let mut bytes = 0u64;
     let mut oversized = 0u64;
     for file in matches {
         let relative = file.strip_prefix(&cache)?.to_path_buf();
@@ -494,12 +560,9 @@ fn fetch_raw_git(
             fs::create_dir_all(parent)?;
         }
         fs::write(&destination, &data)?;
-        hasher.update(relative.to_string_lossy().replace('\\', "/").as_bytes());
-        hasher.update([0u8]);
-        hasher.update(&data);
-        files += 1;
-        bytes += data.len() as u64;
     }
+
+    let (files, bytes, hash) = hash_tree(&staging)?;
     if files == 0 {
         fs::remove_dir_all(&staging).ok();
         bail!("all matched files exceeded max_file_bytes");
@@ -509,7 +572,7 @@ fn fetch_raw_git(
     Ok(FetchedSource {
         files,
         bytes,
-        hash: hex(&hasher.finalize()),
+        hash,
         crate_version: None,
         message: (oversized > 0).then(|| format!("{oversized} oversized file(s) skipped")),
     })
@@ -652,13 +715,36 @@ fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-fn sha256(bytes: &[u8]) -> String {
+/// Hash a directory tree: sorted relative paths + NUL + content. Returns
+/// `(files, bytes, sha256)`. Shared by ingestion (after staging) and `verify`.
+pub(crate) fn hash_tree(root: &Path) -> Result<(u64, u64, String)> {
+    let mut files: Vec<PathBuf> = WalkDir::new(root)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .map(|entry| entry.into_path())
+        .collect();
+    files.sort();
+    let mut hasher = Sha256::new();
+    let mut bytes = 0u64;
+    for file in &files {
+        let relative = file.strip_prefix(root)?;
+        let data = fs::read(file)?;
+        hasher.update(relative.to_string_lossy().replace('\\', "/").as_bytes());
+        hasher.update([0u8]);
+        hasher.update(&data);
+        bytes += data.len() as u64;
+    }
+    Ok((files.len() as u64, bytes, hex(&hasher.finalize())))
+}
+
+pub(crate) fn sha256(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hex(&hasher.finalize())
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -695,6 +781,16 @@ mod tests {
 
     fn metrics() -> MetricsRecorder {
         MetricsRecorder::new("fetch")
+    }
+
+    /// Portable `file://` URL for a local repository (works on Windows too).
+    fn file_url(path: &Path) -> String {
+        let text = path.to_string_lossy().replace('\\', "/");
+        if text.starts_with('/') {
+            format!("file://{text}")
+        } else {
+            format!("file:///{text}")
+        }
     }
 
     #[test]
@@ -841,6 +937,41 @@ mod tests {
     }
 
     #[test]
+    fn retry_recovers_from_transient_failures() {
+        let mut calls = 0;
+        let value = retry(
+            || {
+                calls += 1;
+                if calls < 3 {
+                    anyhow::bail!("transient");
+                }
+                Ok(42)
+            },
+            3,
+            std::time::Duration::ZERO,
+        )
+        .unwrap();
+        assert_eq!(value, 42);
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn retry_exhausts_attempts_and_returns_last_error() {
+        let mut calls = 0;
+        let error = retry::<()>(
+            || {
+                calls += 1;
+                anyhow::bail!("still down");
+            },
+            2,
+            std::time::Duration::ZERO,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("still down"));
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
     fn raw_git_copies_only_matching_files() {
         let repo = tempfile::tempdir().unwrap();
         fs::create_dir_all(repo.path().join("src")).unwrap();
@@ -873,7 +1004,7 @@ mod tests {
         }
         let source = source_with(
             FetchSpec::RawGit {
-                repo: format!("file://{}", repo.path().display()),
+                repo: file_url(repo.path()),
                 include: vec!["src/*.md".to_string()],
                 branch: None,
             },

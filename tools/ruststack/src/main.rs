@@ -15,6 +15,7 @@ use ruststack::scan;
 use ruststack::search;
 use ruststack::status;
 use ruststack::validate;
+use ruststack::verify;
 use ruststack::versions;
 
 fn main() -> std::process::ExitCode {
@@ -72,7 +73,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 allow_partial: *allow_partial,
                 report: report.clone(),
             };
-            let report = fetch::run(project, &options, &UreqTransport, metrics)?;
+            let report = fetch::run(project, &options, &UreqTransport::default(), metrics)?;
             if cli.json {
                 emit_json(&report)?;
             } else {
@@ -164,7 +165,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             Ok(0)
         }
         Command::Lint { online } => {
-            let report = lint::run(project, *online, &UreqTransport)?;
+            let report = lint::run(project, *online, &UreqTransport::default())?;
             metrics.incr("files_checked", report.files_checked as u64);
             metrics.incr("broken_links", report.broken_links.len() as u64);
             metrics.incr("fence_errors", report.fence_errors.len() as u64);
@@ -235,6 +236,27 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 print!("{}", scan::render_human(&report));
             }
             Ok(if *strict && report.high() > 0 { 1 } else { 0 })
+        }
+        Command::Metrics => {
+            let stats = ruststack::metrics::aggregate(&project.metrics_path());
+            metrics.incr("commands", stats.len() as u64);
+            if cli.json {
+                emit_json(&stats)?;
+            } else {
+                print!("{}", ruststack::metrics::render_aggregate(&stats));
+            }
+            Ok(0)
+        }
+        Command::Verify => {
+            let report = verify::run(project)?;
+            metrics.incr("sources_verified", report.checked as u64);
+            metrics.incr("verify_issues", report.issues.len() as u64);
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", verify::render_human(&report));
+            }
+            Ok(if report.ok() { 0 } else { 1 })
         }
         Command::Eval => {
             let report = eval::run(project)?;

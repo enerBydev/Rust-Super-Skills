@@ -61,6 +61,7 @@ pub fn project_with_sources(sources: Vec<Source>) -> Fixture {
     )
     .unwrap();
     fs::create_dir_all(root.join("inbox")).unwrap();
+    fs::write(root.join("VERSION"), "0.1.0-test\n").unwrap();
 
     let root_path = dir.path().to_path_buf();
     Fixture {

@@ -1,0 +1,3 @@
+# Keep LF everywhere: Windows agents must see the same bytes as Linux/macOS,
+# otherwise index --check and hash comparisons drift.
+* text=auto eol=lf

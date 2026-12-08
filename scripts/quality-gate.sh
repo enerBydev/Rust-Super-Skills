@@ -21,6 +21,9 @@ cargo run -q -p ruststack -- index --check
 echo "== eval =="
 cargo run -q -p ruststack -- eval
 
+echo "== verify =="
+cargo run -q -p ruststack -- verify
+
 echo "== lint =="
 cargo run -q -p ruststack -- lint
 

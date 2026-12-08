@@ -26,6 +26,7 @@ pub mod scan;
 pub mod search;
 pub mod status;
 pub mod validate;
+pub mod verify;
 pub mod versions;
 
 #[cfg(test)]

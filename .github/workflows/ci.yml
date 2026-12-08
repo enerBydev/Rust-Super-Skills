@@ -14,7 +14,11 @@ concurrency:
 
 jobs:
   rust:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
 
@@ -40,6 +44,9 @@ jobs:
 
       - name: Index is up to date
         run: cargo run -q -p ruststack -- index --check
+
+      - name: Snapshot integrity
+        run: cargo run -q -p ruststack -- verify
 
       - name: Golden evals
         run: cargo run -q -p ruststack -- eval

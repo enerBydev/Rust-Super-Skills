@@ -141,6 +141,12 @@ pub enum Command {
         strict: bool,
     },
 
+    /// Show aggregated run metrics (runs, errors, latency percentiles).
+    Metrics,
+
+    /// Re-hash the knowledge snapshot against the lockfile.
+    Verify,
+
     /// Run deterministic golden evaluations.
     Eval,
 }
@@ -161,6 +167,8 @@ impl Command {
             Command::Search { .. } => "search",
             Command::Route { .. } => "route",
             Command::Scan { .. } => "scan",
+            Command::Metrics => "metrics",
+            Command::Verify => "verify",
             Command::Eval => "eval",
         }
     }

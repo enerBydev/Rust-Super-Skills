@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 
 - `ruststack search <query>`: full-text retrieval over the knowledge snapshot
@@ -14,22 +16,29 @@ All notable changes to this project are documented here. The format follows
   metadata (same decision as the router table).
 - `ruststack scan [--strict]`: heuristic prompt-injection marker scan of
   fetched knowledge, wired into the CI gate.
-- Rust snippet syntax validation in `lint` via `rustfmt` (parse-only).
-- `ruststack lint [--online]`: local Markdown link checker and code-fence
-  validator for authored content.
+- `ruststack verify`: re-hashes the snapshot against the lockfile to detect
+  manual edits or corruption.
+- `ruststack metrics`: per-command aggregates with p50/p95 latency.
+- `ruststack lint [--online]`: Markdown link checker, code-fence validator and
+  Rust snippet syntax validation (via `rustfmt`, parse-only).
 - `ruststack version-drift --base <lock> [--fail-on-drift]`: SemVer
   compatibility-line drift, wired into the sync workflow as an automatic issue.
-- `fetch --report <path>`: Markdown summary appended to `SYNC_LOG.md` only when
-  sources changed or failed.
-- Context budget: `max_skill_lines` (default 500) enforced by `validate`.
-- License column in `references/INDEX.md`.
-- `/rust-sync` command adapter for OpenCode and Claude Code.
+- `fetch --report <path>`: Markdown summary appended to `SYNC_LOG.md` (with
+  before/after file counts) only when sources changed or failed.
+- HTTP retries with exponential backoff and per-request timeouts.
+- Install manifest `.rust-super-skills/manifest.json` (version, targets,
+  references), verified by `install --check`.
 - Portable `.rust-super-skills/skills/` tree installed for every target, so
   Codex/Gemini/Cursor/Copilot installs are self-sufficient.
-- Dioxus full-text documentation source (`llms-full.txt`) so agents do not need
-  to leave the pack for server-function details.
+- Dioxus full-text documentation source (`llms-full.txt`).
+- `/rust-sync` command adapter for OpenCode and Claude Code.
+- Context budget: `max_skill_lines` (default 500) enforced by `validate`.
+- License column in `references/INDEX.md`.
+- CI matrix across Linux, macOS and Windows, with LF normalization
+  (`.gitattributes`).
 - `cargo doc` with `-D warnings` in the quality gate.
-- Full initial knowledge corpus: 22 sources, 655 files (5.3 MiB).
+- Multi-agent validation: OpenCode (5/5 probes routed correctly), Codex CLI
+  (correct routing), prompt-injection probe rejected.
 
 ## [0.1.0] - 2026-12-08
 

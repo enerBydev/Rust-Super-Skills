@@ -50,6 +50,19 @@ impl Target {
         ]
     }
 
+    /// Stable name used in manifests and reports.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Opencode => "opencode",
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Gemini => "gemini",
+            Self::Cursor => "cursor",
+            Self::Copilot => "copilot",
+            Self::All => "all",
+        }
+    }
+
     /// Expand `all` and de-duplicate repeated targets, preserving order.
     pub fn expand(raws: &[String]) -> Result<Vec<Target>> {
         let mut expanded: Vec<Target> = Vec::new();
@@ -171,6 +184,27 @@ fn plan(project: &Project, options: &InstallOptions) -> Result<BTreeMap<PathBuf,
         );
     }
 
+    // Machine-readable record of what was installed (verified by --check).
+    let mut labels: Vec<&str> = options
+        .targets
+        .iter()
+        .map(|target| target.label())
+        .collect();
+    labels.sort_unstable();
+    labels.dedup();
+    let manifest = serde_json::json!({
+        "pack": "Rust-Super-Skills",
+        "version": pack_version(project),
+        "targets": labels,
+        "references": options.with_references,
+    });
+    let mut manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
+    manifest_bytes.push(b'\n');
+    actions.insert(
+        PathBuf::from(".rust-super-skills/manifest.json"),
+        manifest_bytes,
+    );
+
     for target in &options.targets {
         if let Some(skills_root) = skills_root(*target) {
             for (name, bytes) in &skills {
@@ -204,6 +238,12 @@ fn plan(project: &Project, options: &InstallOptions) -> Result<BTreeMap<PathBuf,
         }
     }
     Ok(actions)
+}
+
+fn pack_version(project: &Project) -> String {
+    fs::read_to_string(project.path("VERSION"))
+        .map(|text| text.trim().to_string())
+        .unwrap_or_else(|_| "unknown".to_string())
 }
 
 fn skills_root(target: Target) -> Option<&'static str> {
@@ -358,6 +398,14 @@ mod tests {
         assert!(check.ok());
         assert_eq!(check.conflicts.len(), 0);
         assert_eq!(check.missing.len(), 0);
+
+        let manifest: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(dest.path().join(".rust-super-skills/manifest.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(manifest["version"], "0.1.0-test");
+        assert_eq!(manifest["targets"][0], "claude");
+        assert_eq!(manifest["references"], false);
     }
 
     #[test]
