@@ -1,0 +1,299 @@
+# Canonical knowledge sources for the Rust fullstack ecosystem.
+# Each entry is fetched by `ruststack fetch`, hashed into `.ruststack/lock.json`
+# and normalized under `references/<domain>/<id>/`.
+#
+# Modes:
+#   raw-git     clone a repository and copy matching Markdown files
+#   http        download a single URL (llms.txt, RSS, JSON...)
+#   crates-api  query crates.io for a crate's latest version
+#
+# Rules: only official sources, always declare a license, never fetch code
+# that the pipeline executes.
+
+[settings]
+references_dir = "references"
+cache_dir = ".cache/ruststack"
+lock_file = ".ruststack/lock.json"
+metrics_file = ".ruststack/metrics.jsonl"
+stale_after_days = 60
+max_file_bytes = 2000000
+
+# ── Core language ────────────────────────────────────────────────────────────
+
+[[source]]
+id = "rust-book"
+name = "The Rust Programming Language (The Book)"
+kind = "book"
+domain = "core"
+url = "https://doc.rust-lang.org/book/"
+license = "MIT OR Apache-2.0"
+priority = 1
+tags = ["language", "learning", "ownership"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/rust-lang/book.git", include = ["src/*.md"] }
+
+[[source]]
+id = "rust-reference"
+name = "The Rust Reference"
+kind = "docs"
+domain = "core"
+url = "https://doc.rust-lang.org/reference/"
+license = "MIT OR Apache-2.0"
+priority = 1
+tags = ["language", "semantics"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/rust-lang/reference.git", include = ["src/*.md"] }
+
+[[source]]
+id = "rustonomicon"
+name = "The Rustonomicon (unsafe Rust)"
+kind = "book"
+domain = "core"
+url = "https://doc.rust-lang.org/nomicon/"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["unsafe", "ffi", "memory"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/rust-lang/nomicon.git", include = ["src/*.md"] }
+
+[[source]]
+id = "thiserror"
+name = "thiserror documentation"
+kind = "crate"
+domain = "core"
+url = "https://docs.rs/thiserror"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["errors", "libraries"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/dtolnay/thiserror.git", include = ["README.md"] }
+
+[[source]]
+id = "anyhow"
+name = "anyhow documentation"
+kind = "crate"
+domain = "core"
+url = "https://docs.rs/anyhow"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["errors", "applications"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/dtolnay/anyhow.git", include = ["README.md"] }
+
+# ── Async ───────────────────────────────────────────────────────────────────
+
+[[source]]
+id = "async-book"
+name = "Asynchronous Programming in Rust"
+kind = "book"
+domain = "async"
+url = "https://rust-lang.github.io/async-book/"
+license = "MIT OR Apache-2.0"
+priority = 1
+tags = ["async", "futures"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/rust-lang/async-book.git", include = ["src/*.md"] }
+
+[[source]]
+id = "tokio-tutorial"
+name = "Tokio tutorial"
+kind = "docs"
+domain = "async"
+url = "https://tokio.rs/tokio/tutorial"
+license = "MIT"
+priority = 1
+tags = ["tokio", "runtime"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/tokio-rs/website.git", include = ["content/tokio/**/*.md"] }
+
+# ── Web / backend ───────────────────────────────────────────────────────────
+
+[[source]]
+id = "axum"
+name = "Axum documentation"
+kind = "crate"
+domain = "web"
+url = "https://docs.rs/axum"
+license = "MIT"
+priority = 1
+tags = ["http", "web", "tower"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/tokio-rs/axum.git", include = ["axum/src/docs/**/*.md", "README.md"] }
+
+[[source]]
+id = "serde"
+name = "Serde documentation"
+kind = "crate"
+domain = "web"
+url = "https://serde.rs"
+license = "MIT OR Apache-2.0"
+priority = 1
+tags = ["serialization", "json"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/serde-rs/serde.git", include = ["README.md"] }
+
+[[source]]
+id = "sqlx"
+name = "SQLx documentation"
+kind = "crate"
+domain = "data"
+url = "https://docs.rs/sqlx"
+license = "MIT OR Apache-2.0"
+priority = 1
+tags = ["database", "postgres", "async"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/launchbadge/sqlx.git", include = ["README.md"] }
+
+# ── UI / frontend ──────────────────────────────────────────────────────────
+
+[[source]]
+id = "dioxus-docs"
+name = "Dioxus documentation index"
+kind = "docs"
+domain = "ui"
+url = "https://dioxuslabs.com/learn/0.7"
+license = "MIT OR Apache-2.0"
+priority = 1
+tags = ["dioxus", "ui", "fullstack", "wasm"]
+enabled = true
+# The docs index is versioned: bump the path when `dioxus-crate` reports a new
+# major/minor line (the crates-api source below is the freshness signal).
+fetch = { mode = "http", url = "https://dioxuslabs.com/learn/0.7/llms.txt", dest = "llms.txt" }
+
+[[source]]
+id = "dioxus-repo"
+name = "Dioxus repository overview"
+kind = "repo"
+domain = "ui"
+url = "https://github.com/DioxusLabs/dioxus"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["dioxus", "ui"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/DioxusLabs/dioxus.git", include = ["README.md"] }
+
+[[source]]
+id = "leptos-book"
+name = "Leptos book"
+kind = "book"
+domain = "ui"
+url = "https://book.leptos.dev"
+license = "MIT"
+priority = 2
+tags = ["leptos", "ui", "wasm"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/leptos-rs/book.git", include = ["src/*.md"] }
+
+# ── Data ───────────────────────────────────────────────────────────────────
+
+[[source]]
+id = "polars"
+name = "Polars repository overview"
+kind = "repo"
+domain = "data"
+url = "https://pola.rs"
+license = "MIT"
+priority = 2
+tags = ["dataframes", "analytics"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/pola-rs/polars.git", include = ["README.md"] }
+
+# ── Tooling ────────────────────────────────────────────────────────────────
+
+[[source]]
+id = "clap"
+name = "Clap documentation"
+kind = "crate"
+domain = "tooling"
+url = "https://docs.rs/clap"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["cli", "arguments"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/clap-rs/clap.git", include = ["README.md"] }
+
+[[source]]
+id = "wasm-bindgen"
+name = "wasm-bindgen guide"
+kind = "book"
+domain = "ui"
+url = "https://rustwasm.github.io/docs/wasm-bindgen/"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["wasm", "bindings"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/rustwasm/wasm-bindgen.git", include = ["guide/src/**/*.md"] }
+
+[[source]]
+id = "rust-embedded-book"
+name = "The Embedded Rust Book"
+kind = "book"
+domain = "core"
+url = "https://docs.rust-embedded.org/book/"
+license = "MIT OR Apache-2.0"
+priority = 3
+tags = ["embedded", "no_std"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/rust-embedded/book.git", include = ["src/*.md"] }
+
+# ── Meta / freshness signals ───────────────────────────────────────────────
+
+[[source]]
+id = "rust-blog"
+name = "Rust Blog"
+kind = "blog"
+domain = "meta"
+url = "https://blog.rust-lang.org"
+license = "MIT OR Apache-2.0"
+priority = 1
+tags = ["news", "releases"]
+enabled = true
+fetch = { mode = "http", url = "https://blog.rust-lang.org/feed.xml", dest = "feed.xml" }
+
+[[source]]
+id = "this-week-in-rust"
+name = "This Week in Rust"
+kind = "blog"
+domain = "meta"
+url = "https://this-week-in-rust.org"
+license = "CC-BY-SA-4.0"
+priority = 1
+tags = ["news", "community"]
+enabled = true
+fetch = { mode = "http", url = "https://this-week-in-rust.org/rss.xml", dest = "rss.xml" }
+
+[[source]]
+id = "dioxus-crate"
+name = "dioxus crate version"
+kind = "crate"
+domain = "meta"
+url = "https://crates.io/crates/dioxus"
+license = "MIT OR Apache-2.0"
+priority = 1
+tags = ["version", "dioxus"]
+enabled = true
+fetch = { mode = "crates-api", krate = "dioxus" }
+
+[[source]]
+id = "axum-crate"
+name = "axum crate version"
+kind = "crate"
+domain = "meta"
+url = "https://crates.io/crates/axum"
+license = "MIT"
+priority = 1
+tags = ["version", "axum"]
+enabled = true
+fetch = { mode = "crates-api", krate = "axum" }
+
+[[source]]
+id = "tokio-crate"
+name = "tokio crate version"
+kind = "crate"
+domain = "meta"
+url = "https://crates.io/crates/tokio"
+license = "MIT"
+priority = 1
+tags = ["version", "tokio"]
+enabled = true
+fetch = { mode = "crates-api", krate = "tokio" }

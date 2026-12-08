@@ -1,0 +1,176 @@
+use anyhow::Result;
+use clap::Parser;
+use ruststack::cli::{Cli, Command};
+use ruststack::eval;
+use ruststack::feedback;
+use ruststack::fetch::{self, FetchOptions, UreqTransport};
+use ruststack::index;
+use ruststack::install::{self, InstallOptions, Target};
+use ruststack::metrics::MetricsRecorder;
+use ruststack::observability;
+use ruststack::project::Project;
+use ruststack::status;
+use ruststack::validate;
+
+fn main() -> std::process::ExitCode {
+    observability::init();
+    let cli = Cli::parse();
+    match execute(cli) {
+        Ok(code) => std::process::ExitCode::from(code),
+        Err(err) => {
+            tracing::error!("{err:#}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+/// Run a command, always persisting its metrics (even when it fails).
+fn execute(cli: Cli) -> Result<u8> {
+    let project = Project::discover(cli.root.as_deref())?;
+    let mut metrics = MetricsRecorder::new(cli.command.name());
+    let span = tracing::info_span!("command", name = cli.command.name());
+    let _guard = span.enter();
+
+    let result = dispatch(&project, &cli, &mut metrics);
+    let finished = metrics.finish();
+    if let Err(err) = finished.write(&project.metrics_path()) {
+        tracing::warn!(error = %err, "could not write metrics");
+    }
+    result
+}
+
+fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Result<u8> {
+    match &cli.command {
+        Command::Validate => {
+            let report = validate::validate(project)?;
+            metrics.incr("skills", report.skills.len() as u64);
+            metrics.incr("sources", report.sources as u64);
+            metrics.incr("errors", report.errors.len() as u64);
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", validate::render_human(&report));
+            }
+            Ok(if report.ok() { 0 } else { 1 })
+        }
+        Command::Fetch {
+            source,
+            dry_run,
+            offline,
+            allow_partial,
+        } => {
+            let options = FetchOptions {
+                sources: source.clone(),
+                dry_run: *dry_run,
+                offline: *offline,
+                allow_partial: *allow_partial,
+            };
+            let report = fetch::run(project, &options, &UreqTransport, metrics)?;
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", fetch::render_human(&report));
+            }
+            Ok(if report.failures() > 0 && !allow_partial {
+                1
+            } else {
+                0
+            })
+        }
+        Command::Index { check } => {
+            if *check {
+                let report = index::check(project)?;
+                if cli.json {
+                    emit_json(&report)?;
+                } else {
+                    print!("{}", index::render_human(&report));
+                }
+                Ok(if report.up_to_date { 0 } else { 1 })
+            } else {
+                let report = index::write(project)?;
+                metrics.incr("sources_indexed", report.sources as u64);
+                metrics.incr("files_indexed", report.files);
+                if cli.json {
+                    emit_json(&report)?;
+                } else {
+                    print!("{}", index::render_human(&report));
+                }
+                Ok(0)
+            }
+        }
+        Command::Install {
+            target,
+            dest,
+            force,
+            check,
+            with_references,
+        } => {
+            let targets = Target::expand(target)?;
+            let options = InstallOptions {
+                targets,
+                dest: dest.clone().unwrap_or_else(|| project.root.clone()),
+                force: *force,
+                check: *check,
+                with_references: *with_references,
+            };
+            let report = install::install(project, &options)?;
+            metrics.incr("files_written", report.written.len() as u64);
+            metrics.incr("conflicts", report.conflicts.len() as u64);
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", install::render_human(&report));
+            }
+            Ok(if report.ok() { 0 } else { 1 })
+        }
+        Command::Status { fail_on_stale } => {
+            let report = status::status(project)?;
+            metrics.incr("stale_sources", report.stale_sources as u64);
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", status::render_human(&report));
+            }
+            Ok(if *fail_on_stale && report.stale_sources > 0 {
+                1
+            } else {
+                0
+            })
+        }
+        Command::Doctor => {
+            let report = status::doctor(project);
+            metrics.incr("failed_checks", report.failed() as u64);
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", status::render_doctor(&report));
+            }
+            Ok(if report.failed() > 0 { 1 } else { 0 })
+        }
+        Command::Feedback { message, kind } => {
+            let path = feedback::record(project, kind, message)?;
+            if cli.json {
+                emit_json(&serde_json::json!({ "recorded": path }))?;
+            } else {
+                println!("feedback recorded in {}", path.display());
+            }
+            Ok(0)
+        }
+        Command::Eval => {
+            let report = eval::run(project)?;
+            metrics.incr("cases", report.cases.len() as u64);
+            metrics.incr("failed_cases", report.failed as u64);
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", eval::render_human(&report));
+            }
+            Ok(if report.failed > 0 { 1 } else { 0 })
+        }
+    }
+}
+
+fn emit_json<T: serde::Serialize>(value: &T) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}

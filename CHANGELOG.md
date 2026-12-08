@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/) and the project adheres to
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-08
+
+### Added
+
+- Initial portable skill router (`SKILL.md`) and six domain skills:
+  `rust-core`, `rust-async`, `rust-web`, `dioxus`, `rust-data`, `rust-tooling`.
+- `ruststack` CLI (Rust) with `validate`, `fetch`, `index`, `install`,
+  `status`, `doctor`, `feedback` and `eval` commands.
+- Canonical source registry (`sources/sources.toml`) with raw-git, HTTP and
+  crates.io ingestion modes.
+- Observability baseline: `tracing` spans, per-run JSONL metrics and
+  `--json` reports.
+- Hybrid documentation layout: `docs/public` and `docs/internal` submodules.
+- CI quality gate and weekly knowledge-sync workflow.

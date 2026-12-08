@@ -1,0 +1,19 @@
+# Rust build artifacts
+/target
+**/target
+
+# Knowledge fetch cache (never committed; reproducible via sources.toml)
+.cache/
+
+# Observability runtime data (metrics are ephemeral; the lock is committed)
+.ruststack/metrics.jsonl
+
+# Agent feedback is local until curated
+inbox/feedback.jsonl
+
+# Editor / OS noise
+.DS_Store
+*.swp
+*.tmp
+.idea/
+.vscode/

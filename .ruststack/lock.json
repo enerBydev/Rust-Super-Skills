@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "sources": {
+    "axum": {
+      "fetched_at": "2026-12-08T07:06:39Z",
+      "hash": "e33458173b3fd92c37bd818faf149204276628c23912ec4e58a1268ee1d9b54c",
+      "files": 20,
+      "bytes": 88106,
+      "crate_version": null
+    },
+    "dioxus-crate": {
+      "fetched_at": "2026-12-08T07:06:40Z",
+      "hash": "4c1b808caedc6cbea788908f6f8d6587d16e73043f6b4e18861336240f678e3b",
+      "files": 1,
+      "bytes": 162621,
+      "crate_version": "0.7.10"
+    },
+    "dioxus-docs": {
+      "fetched_at": "2026-12-08T07:07:17Z",
+      "hash": "9b28ac4881ab88ba037bd9bede2e0d9a6716d678b457429a00a3e9f053002665",
+      "files": 1,
+      "bytes": 12627,
+      "crate_version": null
+    },
+    "rust-blog": {
+      "fetched_at": "2026-12-08T07:06:40Z",
+      "hash": "1b6a7d021b9edb918e840fb0fd0cdac18773934173f902fc1d1142435200e4ec",
+      "files": 1,
+      "bytes": 165413,
+      "crate_version": null
+    }
+  }
+}

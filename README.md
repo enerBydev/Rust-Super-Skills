@@ -1,0 +1,61 @@
+# Rust-Super-Skills
+
+Base de conocimiento Rust fullstack, viva y portable, empaquetada como
+**Agent Skills** para cualquier CLI agéntico (OpenCode, Claude Code, Codex,
+Gemini CLI, Cursor, Copilot).
+
+## Qué incluye
+
+- **Router + 6 skills de dominio**: `rust-core`, `rust-async`, `rust-web`,
+  `dioxus`, `rust-data`, `rust-tooling`.
+- **Conocimiento generado** desde fuentes canónicas con procedencia, hash y
+  fecha (`references/`).
+- **CLI `ruststack`**: valida, descarga, indexa, instala, audita y mide.
+- **Pipeline auto-actualizable**: workflow semanal que abre un PR con el diff.
+
+## Quickstart
+
+```bash
+# Requisitos: Rust stable, git
+cargo build --workspace
+
+# Validar contrato de fuentes y skills
+cargo run -p ruststack -- validate
+
+# Descargar conocimiento (subconjunto o todo)
+cargo run -p ruststack -- fetch
+cargo run -p ruststack -- index
+
+# Instalar skills en un agente destino
+cargo run -p ruststack -- install --target opencode
+cargo run -p ruststack -- install --target all --dest /tmp/agents
+
+# Estado, salud y evaluación
+cargo run -p ruststack -- status
+cargo run -p ruststack -- doctor
+cargo run -p ruststack -- eval
+```
+
+## Estructura
+
+```
+SKILL.md                  router portable (siempre cargado)
+skills/<dominio>/         skills de dominio (progressive disclosure)
+references/               conocimiento generado + INDEX.md
+sources/sources.toml      fuentes canónicas y su modo de ingesta
+tools/ruststack/          CLI en Rust (fetch, index, install, status...)
+adapters/                 plantillas por CLI
+evals/golden.toml         evaluación estructural de routing
+docs/public               documentación pública (submodule)
+docs/internal             documentación interna (submodule)
+```
+
+## Documentación
+
+- Pública: [`docs/public`](docs/public) → https://github.com/enerBydev/Rust-Super-Skills-docs.public
+- Interna: [`docs/internal`](docs/internal) (privada, acceso del equipo)
+
+## Licencia
+
+MIT OR Apache-2.0. El conocimiento descargado conserva la licencia de su fuente;
+consulta `references/INDEX.md` y el lockfile para la procedencia.

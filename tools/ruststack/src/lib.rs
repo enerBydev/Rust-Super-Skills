@@ -1,0 +1,27 @@
+//! `ruststack`: knowledge pipeline CLI for Rust-Super-Skills.
+//!
+//! Modules map to the lifecycle of the knowledge pack:
+//! - [`project`] / [`config`]: locate the pack and load the source registry.
+//! - [`validate`]: contract checks for sources, skills and adapters.
+//! - [`fetch`]: ingest canonical documentation with provenance.
+//! - [`index`]: regenerate the agent-facing inventory.
+//! - [`install`]: materialize skills for each agent CLI.
+//! - [`status`] / [`metrics`] / [`observability`]: monitor, measure, trace.
+//! - [`eval`] / [`feedback`]: test and improve the pack.
+
+pub mod cli;
+pub mod config;
+pub mod eval;
+pub mod feedback;
+pub mod fetch;
+pub mod frontmatter;
+pub mod index;
+pub mod install;
+pub mod metrics;
+pub mod observability;
+pub mod project;
+pub mod status;
+pub mod validate;
+
+#[cfg(test)]
+mod test_support;

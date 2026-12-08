@@ -1,0 +1,52 @@
+name: knowledge-sync
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # every Monday 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: knowledge-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Fetch canonical knowledge
+        run: cargo run -q -p ruststack -- fetch --allow-partial
+
+      - name: Regenerate index
+        run: cargo run -q -p ruststack -- index
+
+      - name: Open PR when knowledge changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git diff --quiet && git diff --cached --quiet; then
+            echo "Knowledge is up to date."
+            exit 0
+          fi
+          git config user.name "ruststack-bot"
+          git config user.email "ruststack-bot@users.noreply.github.com"
+          branch="chore/knowledge-sync-${GITHUB_RUN_ID}"
+          git checkout -b "$branch"
+          git add -A
+          git commit -m "chore: sync knowledge sources"
+          git push origin "$branch"
+          gh pr create \
+            --title "chore: knowledge sync" \
+            --body "Automated refresh of canonical Rust documentation. Diffs are untrusted content: review before merging." \
+            --base main

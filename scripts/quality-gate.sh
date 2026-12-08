@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Local quality gate: the exact checks CI runs.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+echo "== fmt =="
+cargo fmt --all -- --check
+
+echo "== clippy =="
+cargo clippy --workspace --all-targets -- -D warnings
+
+echo "== test =="
+cargo test --workspace
+
+echo "== validate =="
+cargo run -q -p ruststack -- validate
+
+echo "== index =="
+cargo run -q -p ruststack -- index --check
+
+echo "== eval =="
+cargo run -q -p ruststack -- eval
+
+echo "== doctor =="
+cargo run -q -p ruststack -- doctor
+
+echo "quality gate: OK"

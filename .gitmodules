@@ -1,0 +1,6 @@
+[submodule "docs/public"]
+	path = docs/public
+	url = https://github.com/enerBydev/Rust-Super-Skills-docs.public.git
+[submodule "docs/internal"]
+	path = docs/internal
+	url = git@github.com:enerBydev/Rust-Super-Skills-docs.internal.git

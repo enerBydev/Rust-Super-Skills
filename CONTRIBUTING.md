@@ -1,0 +1,54 @@
+# Contributing
+
+Thanks for improving Rust-Super-Skills. This repository is content-first:
+changes usually touch Markdown, but the `ruststack` CLI is Rust and must stay
+green.
+
+## Workflow
+
+1. Open an issue describing the gap (outdated knowledge, missing trigger,
+   new source, adapter broken).
+2. Create a branch: `git switch -c feat/<short-name>`.
+3. Make the change. If you edited a skill, keep the YAML frontmatter contract:
+   `name`, `description`, `version`, `domain`, `triggers`, `requires`,
+   `related`, `sources`.
+4. Run the quality gate:
+
+   ```bash
+   scripts/quality-gate.sh
+   ```
+
+5. Commit with [Conventional Commits](https://www.conventionalcommits.org/)
+   (`feat:`, `fix:`, `docs:`, `chore:`).
+6. Open a PR. Knowledge syncs from the automated pipeline are reviewed by a
+   human before merge.
+
+## Adding a knowledge source
+
+Add an entry to `sources/sources.toml`:
+
+```toml
+[[source]]
+id = "my-source"
+name = "My Source"
+kind = "docs"            # book | docs | blog | crate | repo
+domain = "web"           # core | async | web | ui | data | tooling | meta
+url = "https://example.com"
+license = "MIT"
+priority = 2
+tags = ["topic"]
+enabled = true
+fetch = { mode = "http", url = "https://example.com/llms.txt", dest = "llms.txt" }
+```
+
+Then run `cargo run -p ruststack -- validate` and `fetch --source my-source`.
+
+## Adding a skill
+
+Create `skills/<name>/SKILL.md`, add it to the router `related` list and to
+`evals/golden.toml`. Skills must answer: *when should an agent load this, and
+what should it do next?*
+
+## Code of conduct
+
+Be respectful, assume good intent, and keep reviews about the work.

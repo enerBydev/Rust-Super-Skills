@@ -1,0 +1,834 @@
+//! Knowledge ingestion: the "living pipeline" core.
+//!
+//! Each source is fetched into a staging directory, hashed, and atomically
+//! swapped into `references/<domain>/<id>/`. A lockfile records provenance so
+//! `status` can measure freshness and `eval` can trust the snapshot.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+use globset::{Glob, GlobSetBuilder};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use walkdir::WalkDir;
+
+use crate::config::{FetchSpec, Source};
+use crate::metrics::MetricsRecorder;
+use crate::project::Project;
+
+/// HTTP boundary. Injectable so ingestion is fully testable without network.
+pub trait HttpTransport {
+    fn get(&self, url: &str) -> Result<Vec<u8>>;
+}
+
+/// Real transport with an identifying user agent (crates.io requires one).
+pub struct UreqTransport;
+
+impl HttpTransport for UreqTransport {
+    fn get(&self, url: &str) -> Result<Vec<u8>> {
+        let response = ureq::get(url)
+            .set(
+                "User-Agent",
+                "ruststack/0.1 (+https://github.com/enerBydev/Rust-Super-Skills)",
+            )
+            .call()
+            .with_context(|| format!("GET {url}"))?;
+        let mut bytes = Vec::new();
+        response
+            .into_reader()
+            .read_to_end(&mut bytes)
+            .with_context(|| format!("reading response body from {url}"))?;
+        Ok(bytes)
+    }
+}
+
+/// Options for one `fetch` invocation.
+#[derive(Debug, Clone, Default)]
+pub struct FetchOptions {
+    pub sources: Vec<String>,
+    pub dry_run: bool,
+    pub offline: bool,
+    pub allow_partial: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FetchStatus {
+    Fetched,
+    Unchanged,
+    Skipped,
+    Failed,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SourceOutcome {
+    pub id: String,
+    pub domain: String,
+    pub mode: String,
+    pub status: FetchStatus,
+    pub files: u64,
+    pub bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crate_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct FetchReport {
+    pub outcomes: Vec<SourceOutcome>,
+    pub files: u64,
+    pub bytes: u64,
+}
+
+impl FetchReport {
+    pub fn failures(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|outcome| outcome.status == FetchStatus::Failed)
+            .count()
+    }
+
+    pub fn fetched(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|outcome| outcome.status == FetchStatus::Fetched)
+            .count()
+    }
+
+    pub fn unchanged(&self) -> usize {
+        self.outcomes
+            .iter()
+            .filter(|outcome| outcome.status == FetchStatus::Unchanged)
+            .count()
+    }
+}
+
+/// One source's normalized artifacts and provenance.
+struct FetchedSource {
+    files: u64,
+    bytes: u64,
+    hash: String,
+    crate_version: Option<String>,
+    message: Option<String>,
+}
+
+/// Provenance for one source, persisted in `.ruststack/lock.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LockEntry {
+    pub fetched_at: String,
+    pub hash: String,
+    pub files: u64,
+    pub bytes: u64,
+    #[serde(default)]
+    pub crate_version: Option<String>,
+}
+
+/// Entire lockfile. Committed so freshness is auditable in git history.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LockFile {
+    pub version: u32,
+    #[serde(default)]
+    pub sources: BTreeMap<String, LockEntry>,
+}
+
+impl Default for LockFile {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            sources: BTreeMap::new(),
+        }
+    }
+}
+
+impl LockFile {
+    pub fn load(path: &Path) -> Result<Self> {
+        if !path.is_file() {
+            return Ok(Self::default());
+        }
+        let text =
+            fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut text = serde_json::to_string_pretty(self)?;
+        text.push('\n');
+        fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+    }
+}
+
+/// Fetch every selected source, updating the lockfile and metrics.
+pub fn run(
+    project: &Project,
+    options: &FetchOptions,
+    transport: &dyn HttpTransport,
+    metrics: &mut MetricsRecorder,
+) -> Result<FetchReport> {
+    for id in &options.sources {
+        if project.sources.source(id).is_none() {
+            bail!("unknown source id `{id}`");
+        }
+    }
+
+    let mut lock = LockFile::load(&project.lock_path())?;
+    let mut report = FetchReport::default();
+    let selected: Vec<&Source> = project
+        .sources
+        .sources
+        .iter()
+        .filter(|source| options.sources.is_empty() || options.sources.contains(&source.id))
+        .collect();
+    metrics.incr("sources_selected", selected.len() as u64);
+
+    for source in selected {
+        let base = SourceOutcome {
+            id: source.id.clone(),
+            domain: source.domain.clone(),
+            mode: source.fetch.mode().to_string(),
+            status: FetchStatus::Skipped,
+            files: 0,
+            bytes: 0,
+            crate_version: None,
+            message: None,
+        };
+        if !source.enabled {
+            report.outcomes.push(SourceOutcome {
+                message: Some("disabled in sources.toml".to_string()),
+                ..base
+            });
+            continue;
+        }
+        if options.dry_run {
+            report.outcomes.push(SourceOutcome {
+                message: Some(format!(
+                    "dry-run: would fetch `{}` into references/{}/{}",
+                    source.fetch.mode(),
+                    source.domain,
+                    source.id
+                )),
+                ..base
+            });
+            continue;
+        }
+
+        tracing::info!(source = %source.id, mode = %source.fetch.mode(), "fetching source");
+        let started = std::time::Instant::now();
+        let fetched = match &source.fetch {
+            FetchSpec::RawGit {
+                repo,
+                include,
+                branch,
+            } => fetch_raw_git(
+                project,
+                source,
+                repo,
+                include,
+                branch.as_deref(),
+                options.offline,
+            ),
+            FetchSpec::Http { url, dest } => {
+                fetch_http(project, source, url, dest, transport, options.offline)
+            }
+            FetchSpec::CratesApi { krate } => {
+                fetch_crates_api(project, source, krate, transport, options.offline)
+            }
+        };
+
+        match fetched {
+            Ok(data) => {
+                let unchanged = lock
+                    .sources
+                    .get(&source.id)
+                    .map(|entry| entry.hash == data.hash)
+                    .unwrap_or(false);
+                let (status, message) = if unchanged {
+                    (
+                        FetchStatus::Unchanged,
+                        Some("content unchanged".to_string()),
+                    )
+                } else {
+                    lock.sources.insert(
+                        source.id.clone(),
+                        LockEntry {
+                            fetched_at: now_iso(),
+                            hash: data.hash.clone(),
+                            files: data.files,
+                            bytes: data.bytes,
+                            crate_version: data.crate_version.clone(),
+                        },
+                    );
+                    (FetchStatus::Fetched, data.message)
+                };
+                report.files += data.files;
+                report.bytes += data.bytes;
+                metrics.incr("files_fetched", data.files);
+                metrics.incr("bytes_fetched", data.bytes);
+                report.outcomes.push(SourceOutcome {
+                    status,
+                    files: data.files,
+                    bytes: data.bytes,
+                    crate_version: data.crate_version,
+                    message,
+                    ..base
+                });
+                tracing::debug!(
+                    source = %source.id,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    "source ready"
+                );
+            }
+            Err(err) => {
+                metrics.error();
+                tracing::warn!(source = %source.id, error = %err, "source failed");
+                report.outcomes.push(SourceOutcome {
+                    status: FetchStatus::Failed,
+                    message: Some(format!("{err:#}")),
+                    ..base
+                });
+            }
+        }
+    }
+
+    if !options.dry_run {
+        lock.save(&project.lock_path())?;
+    }
+    metrics.incr("sources_fetched", report.fetched() as u64);
+    metrics.incr("sources_failed", report.failures() as u64);
+    metrics.incr("sources_unchanged", report.unchanged() as u64);
+    Ok(report)
+}
+
+/// Human-readable report for the CLI.
+pub fn render_human(report: &FetchReport) -> String {
+    let mut out = format!(
+        "fetch: {} fetched, {} unchanged, {} failed ({} files, {})\n",
+        report.fetched(),
+        report.unchanged(),
+        report.failures(),
+        report.files,
+        crate::index::human_bytes(report.bytes)
+    );
+    for outcome in &report.outcomes {
+        let state = match outcome.status {
+            FetchStatus::Fetched => "fetched",
+            FetchStatus::Unchanged => "unchanged",
+            FetchStatus::Skipped => "skipped",
+            FetchStatus::Failed => "FAILED",
+        };
+        out.push_str(&format!(
+            "  [{state}] {} ({}): {} files, {}",
+            outcome.id,
+            outcome.domain,
+            outcome.files,
+            crate::index::human_bytes(outcome.bytes)
+        ));
+        if let Some(version) = &outcome.crate_version {
+            out.push_str(&format!(", version {version}"));
+        }
+        if let Some(message) = &outcome.message {
+            out.push_str(&format!(" - {message}"));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn fetch_raw_git(
+    project: &Project,
+    source: &Source,
+    repo: &str,
+    include: &[String],
+    branch: Option<&str>,
+    offline: bool,
+) -> Result<FetchedSource> {
+    let cache = project
+        .path(&project.sources.settings.cache_dir)
+        .join("git")
+        .join(&source.id);
+    if !cache.exists() {
+        if offline {
+            bail!("offline mode: no cached clone at {}", cache.display());
+        }
+        if let Some(parent) = cache.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut args = vec!["clone".to_string(), "--depth".to_string(), "1".to_string()];
+        if let Some(branch) = branch {
+            args.push("--branch".to_string());
+            args.push(branch.to_string());
+        }
+        args.push(repo.to_string());
+        args.push(cache.to_string_lossy().into_owned());
+        if let Err(err) = run_git(&args) {
+            fs::remove_dir_all(&cache).ok();
+            return Err(err);
+        }
+    } else if !offline {
+        let cache_arg = cache.to_string_lossy().into_owned();
+        run_git(&[
+            "-C".to_string(),
+            cache_arg.clone(),
+            "fetch".to_string(),
+            "--depth".to_string(),
+            "1".to_string(),
+            "origin".to_string(),
+        ])?;
+        run_git(&[
+            "-C".to_string(),
+            cache_arg,
+            "reset".to_string(),
+            "--hard".to_string(),
+            "FETCH_HEAD".to_string(),
+        ])?;
+    }
+
+    let mut builder = GlobSetBuilder::new();
+    for pattern in include {
+        builder
+            .add(Glob::new(pattern).with_context(|| format!("invalid include glob `{pattern}`"))?);
+    }
+    let globs = builder.build()?;
+
+    let mut matches: Vec<PathBuf> = Vec::new();
+    for entry in WalkDir::new(&cache)
+        .into_iter()
+        .filter_entry(|entry| entry.file_name() != ".git")
+    {
+        let entry = entry?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let relative = entry
+            .path()
+            .strip_prefix(&cache)?
+            .to_string_lossy()
+            .replace('\\', "/");
+        if globs.is_match(&relative) {
+            matches.push(entry.path().to_path_buf());
+        }
+    }
+    matches.sort();
+    if matches.is_empty() {
+        bail!("no files matched include globs for source `{}`", source.id);
+    }
+
+    let dest_root = project
+        .references_dir()
+        .join(&source.domain)
+        .join(&source.id);
+    let staging = staging_dir(&dest_root, &source.id);
+    reset_dir(&staging)?;
+
+    let mut hasher = Sha256::new();
+    let mut files = 0u64;
+    let mut bytes = 0u64;
+    let mut oversized = 0u64;
+    for file in matches {
+        let relative = file.strip_prefix(&cache)?.to_path_buf();
+        let metadata = fs::metadata(&file)?;
+        if metadata.len() > project.sources.settings.max_file_bytes {
+            oversized += 1;
+            tracing::warn!(path = %relative.display(), bytes = metadata.len(), "skipping oversized file");
+            continue;
+        }
+        let data = fs::read(&file)?;
+        let destination = staging.join(&relative);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&destination, &data)?;
+        hasher.update(relative.to_string_lossy().replace('\\', "/").as_bytes());
+        hasher.update([0u8]);
+        hasher.update(&data);
+        files += 1;
+        bytes += data.len() as u64;
+    }
+    if files == 0 {
+        fs::remove_dir_all(&staging).ok();
+        bail!("all matched files exceeded max_file_bytes");
+    }
+    replace_dir(&staging, &dest_root)?;
+
+    Ok(FetchedSource {
+        files,
+        bytes,
+        hash: hex(&hasher.finalize()),
+        crate_version: None,
+        message: (oversized > 0).then(|| format!("{oversized} oversized file(s) skipped")),
+    })
+}
+
+fn fetch_http(
+    project: &Project,
+    source: &Source,
+    url: &str,
+    dest_file: &str,
+    transport: &dyn HttpTransport,
+    offline: bool,
+) -> Result<FetchedSource> {
+    let dest_root = project
+        .references_dir()
+        .join(&source.domain)
+        .join(&source.id);
+    let destination = dest_root.join(dest_file);
+    let bytes = if offline {
+        fs::read(&destination)
+            .with_context(|| format!("offline mode: no cached file at {}", destination.display()))?
+    } else {
+        transport.get(url)?
+    };
+    if bytes.len() as u64 > project.sources.settings.max_file_bytes {
+        bail!(
+            "{} is {} bytes, above max_file_bytes ({})",
+            url,
+            bytes.len(),
+            project.sources.settings.max_file_bytes
+        );
+    }
+    if !offline {
+        write_atomic(&dest_root, &source.id, dest_file, &bytes)?;
+    }
+    Ok(FetchedSource {
+        files: 1,
+        bytes: bytes.len() as u64,
+        hash: sha256(&bytes),
+        crate_version: None,
+        message: None,
+    })
+}
+
+fn fetch_crates_api(
+    project: &Project,
+    source: &Source,
+    krate: &str,
+    transport: &dyn HttpTransport,
+    offline: bool,
+) -> Result<FetchedSource> {
+    let dest_root = project
+        .references_dir()
+        .join(&source.domain)
+        .join(&source.id);
+    let destination = dest_root.join("crate.json");
+    let bytes = if offline {
+        fs::read(&destination)
+            .with_context(|| format!("offline mode: no cached file at {}", destination.display()))?
+    } else {
+        transport.get(&format!("https://crates.io/api/v1/crates/{krate}"))?
+    };
+    if bytes.len() as u64 > project.sources.settings.max_file_bytes {
+        bail!("crates.io response for `{krate}` exceeds max_file_bytes");
+    }
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .with_context(|| format!("parsing crates.io JSON for `{krate}`"))?;
+    let version = value
+        .pointer("/crate/max_stable_version")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| {
+            value
+                .pointer("/crate/max_version")
+                .and_then(serde_json::Value::as_str)
+        })
+        .map(str::to_string)
+        .with_context(|| format!("crates.io response for `{krate}` has no version field"))?;
+    if !offline {
+        write_atomic(&dest_root, &source.id, "crate.json", &bytes)?;
+    }
+    Ok(FetchedSource {
+        files: 1,
+        bytes: bytes.len() as u64,
+        hash: sha256(&bytes),
+        crate_version: Some(version),
+        message: None,
+    })
+}
+
+fn write_atomic(dest_root: &Path, id: &str, relative: &str, bytes: &[u8]) -> Result<()> {
+    let staging = staging_dir(dest_root, id);
+    reset_dir(&staging)?;
+    let destination = staging.join(relative);
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&destination, bytes)?;
+    replace_dir(&staging, dest_root)
+}
+
+fn staging_dir(dest_root: &Path, id: &str) -> PathBuf {
+    dest_root.with_file_name(format!("{id}.staging"))
+}
+
+fn reset_dir(path: &Path) -> Result<()> {
+    if path.exists() {
+        fs::remove_dir_all(path)?;
+    }
+    fs::create_dir_all(path)?;
+    Ok(())
+}
+
+fn replace_dir(staging: &Path, destination: &Path) -> Result<()> {
+    if destination.exists() {
+        fs::remove_dir_all(destination)?;
+    }
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::rename(staging, destination)?;
+    Ok(())
+}
+
+fn run_git(args: &[String]) -> Result<()> {
+    let output = Command::new("git")
+        .args(args)
+        .output()
+        .context("failed to run git (is it installed?)")?;
+    if !output.status.success() {
+        bail!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+fn now_iso() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex(&hasher.finalize())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{FetchSpec, Source};
+    use crate::test_support::{http_source, project_with_sources};
+
+    struct FakeTransport {
+        body: Vec<u8>,
+    }
+
+    impl HttpTransport for FakeTransport {
+        fn get(&self, _url: &str) -> Result<Vec<u8>> {
+            Ok(self.body.clone())
+        }
+    }
+
+    fn source_with(fetch: FetchSpec, domain: &str) -> Source {
+        Source {
+            id: "demo".to_string(),
+            name: "Demo".to_string(),
+            kind: "docs".to_string(),
+            domain: domain.to_string(),
+            url: "https://example.com".to_string(),
+            license: "MIT".to_string(),
+            priority: 1,
+            tags: Vec::new(),
+            enabled: true,
+            fetch,
+        }
+    }
+
+    fn metrics() -> MetricsRecorder {
+        MetricsRecorder::new("fetch")
+    }
+
+    #[test]
+    fn http_source_is_stored_hashed_and_locked() {
+        let source = http_source("demo");
+        let fixture = project_with_sources(vec![source]);
+        let transport = FakeTransport {
+            body: b"# Hello\n".to_vec(),
+        };
+        let mut metrics = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut metrics,
+        )
+        .unwrap();
+        assert_eq!(report.failures(), 0);
+        assert_eq!(report.fetched(), 1);
+        let stored =
+            fs::read_to_string(fixture.project.references_dir().join("core/demo/x.md")).unwrap();
+        assert_eq!(stored, "# Hello\n");
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        let entry = lock.sources.get("demo").unwrap();
+        assert_eq!(entry.hash, sha256(b"# Hello\n"));
+        assert_eq!(entry.files, 1);
+    }
+
+    #[test]
+    fn unchanged_content_keeps_original_timestamp() {
+        let fixture = project_with_sources(vec![http_source("demo")]);
+        let transport = FakeTransport {
+            body: b"same".to_vec(),
+        };
+        let mut first = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut first,
+        )
+        .unwrap();
+        let lock_before = LockFile::load(&fixture.project.lock_path()).unwrap();
+        let fetched_at = lock_before.sources.get("demo").unwrap().fetched_at.clone();
+
+        let mut second = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut second,
+        )
+        .unwrap();
+        assert_eq!(report.unchanged(), 1);
+        let lock_after = LockFile::load(&fixture.project.lock_path()).unwrap();
+        assert_eq!(
+            lock_after.sources.get("demo").unwrap().fetched_at,
+            fetched_at
+        );
+    }
+
+    #[test]
+    fn crates_api_extracts_version() {
+        let source = source_with(
+            FetchSpec::CratesApi {
+                krate: "dioxus".to_string(),
+            },
+            "meta",
+        );
+        let fixture = project_with_sources(vec![source]);
+        let transport = FakeTransport {
+            body: br#"{"crate":{"max_version":"0.9.0","max_stable_version":"0.8.2"}}"#.to_vec(),
+        };
+        let mut metrics = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut metrics,
+        )
+        .unwrap();
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        assert_eq!(
+            lock.sources.get("demo").unwrap().crate_version.as_deref(),
+            Some("0.8.2")
+        );
+    }
+
+    #[test]
+    fn offline_without_cache_reports_failure() {
+        let fixture = project_with_sources(vec![http_source("demo")]);
+        let transport = FakeTransport { body: Vec::new() };
+        let options = FetchOptions {
+            offline: true,
+            ..FetchOptions::default()
+        };
+        let mut metrics = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut metrics).unwrap();
+        assert_eq!(report.failures(), 1);
+        let message = report.outcomes[0].message.as_deref().unwrap();
+        assert!(message.contains("offline mode"), "{message}");
+    }
+
+    #[test]
+    fn dry_run_writes_nothing() {
+        let fixture = project_with_sources(vec![http_source("demo")]);
+        let transport = FakeTransport {
+            body: b"x".to_vec(),
+        };
+        let options = FetchOptions {
+            dry_run: true,
+            ..FetchOptions::default()
+        };
+        let mut metrics = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut metrics).unwrap();
+        assert_eq!(report.outcomes[0].status, FetchStatus::Skipped);
+        assert!(!fixture.project.lock_path().exists());
+        assert!(!fixture.project.references_dir().exists());
+    }
+
+    #[test]
+    fn raw_git_copies_only_matching_files() {
+        let repo = tempfile::tempdir().unwrap();
+        fs::create_dir_all(repo.path().join("src")).unwrap();
+        fs::write(repo.path().join("src/a.md"), "# A").unwrap();
+        fs::write(repo.path().join("src/b.txt"), "B").unwrap();
+        for args in [
+            vec!["init"],
+            vec!["add", "."],
+            vec![
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-m",
+                "init",
+            ],
+        ] {
+            let output = Command::new("git")
+                .current_dir(repo.path())
+                .args(&args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "git {:?}: {}",
+                args,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        let source = source_with(
+            FetchSpec::RawGit {
+                repo: format!("file://{}", repo.path().display()),
+                include: vec!["src/*.md".to_string()],
+                branch: None,
+            },
+            "core",
+        );
+        let fixture = project_with_sources(vec![source]);
+        let transport = FakeTransport { body: Vec::new() };
+        let mut metrics = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut metrics,
+        )
+        .unwrap();
+        assert_eq!(report.failures(), 0, "{report:?}");
+        assert!(
+            fixture
+                .project
+                .references_dir()
+                .join("core/demo/src/a.md")
+                .is_file()
+        );
+        assert!(
+            !fixture
+                .project
+                .references_dir()
+                .join("core/demo/src/b.txt")
+                .exists()
+        );
+    }
+}

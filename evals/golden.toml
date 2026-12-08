@@ -1,0 +1,44 @@
+# Golden evaluations
+#
+# Structural, deterministic checks (no LLM required): each case verifies that
+# the routed skill exists, its trigger metadata covers the expected signals and
+# (when references are present) that the knowledge snapshot contains the
+# expected terms. Run with: cargo run -p ruststack -- eval
+
+[[case]]
+id = "core-borrow-checker"
+prompt = "Fix a borrow checker error caused by a mutable borrow living too long"
+skill = "rust-core"
+expect_triggers = ["borrow checker", "thiserror"]
+
+[[case]]
+id = "async-cancellation"
+prompt = "Why does my tokio select! branch lose messages on cancellation?"
+skill = "rust-async"
+expect_triggers = ["tokio", "cancellation"]
+
+[[case]]
+id = "web-axum-middleware"
+prompt = "Add auth middleware and an error type to my axum API"
+skill = "rust-web"
+expect_triggers = ["axum", "middleware"]
+expect_reference_terms = ["axum"]
+
+[[case]]
+id = "dioxus-fullstack"
+prompt = "How do I call a server function from a Dioxus fullstack component?"
+skill = "dioxus"
+expect_triggers = ["dioxus", "server function"]
+expect_reference_terms = ["dioxus"]
+
+[[case]]
+id = "data-sqlx-polars"
+prompt = "Choose between sqlx and polars for my pipeline and write a migration"
+skill = "rust-data"
+expect_triggers = ["sqlx", "polars"]
+
+[[case]]
+id = "tooling-clippy-miri"
+prompt = "Set up clippy, nextest and miri in CI for my workspace"
+skill = "rust-tooling"
+expect_triggers = ["clippy", "miri"]

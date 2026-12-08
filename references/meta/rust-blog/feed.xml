@@ -1,0 +1,851 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en">
+    <generator uri="https://blog.rust-lang.org/" version="0.1.0">Rust Blog</generator>
+    <link href="https://blog.rust-lang.org/feed.xml" rel="self" type="application/atom+xml" />
+    <link href="https://blog.rust-lang.org/" rel="alternate" type="text/html" />
+    <id>https://blog.rust-lang.org/</id>
+    <title>Rust Blog</title>
+    <subtitle>Empowering everyone to build reliable and efficient software.</subtitle>
+    <author>
+        <name>Maintained by the Rust Teams.</name>
+        <uri>https://github.com/rust-lang/blog.rust-lang.org/</uri>
+    </author>
+    <updated>2026-12-06T14:03:55+00:00</updated>
+
+    
+    <entry>
+        <title>Announcing Rust 1.100.1</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/" type="text/html" title="Announcing Rust 1.100.1" />
+        <published>2026-11-27T00:00:00+00:00</published>
+        <updated>2026-11-27T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/</id>
+        <content type="html" xml:base="https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/">&lt;p&gt;The Rust team has published a new point release of Rust, 1.100.1. Rust is a programming language that is empowering everyone to build reliable and efficient software.&lt;/p&gt;
+&lt;p&gt;If you have a previous version of Rust installed via rustup, getting Rust 1.100.1 is as easy as:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;shellsession&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;$&lt;/span&gt;&lt;span&gt; rustup update stable&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;If you don&#x27;t have it already, you can get &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://www.rust-lang.org/install.html&quot;&gt;&lt;code&gt;rustup&lt;/code&gt;&lt;/a&gt; from the appropriate page on our website.&lt;/p&gt;
+&lt;p&gt;If you&#x27;d like to help us out by testing future releases, you might consider updating locally to use the beta channel (&lt;code&gt;rustup default beta&lt;/code&gt;) or the nightly channel (&lt;code&gt;rustup default nightly&lt;/code&gt;). Please &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/issues/new/choose&quot;&gt;report&lt;/a&gt; any bugs you might come across!&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;what-s-in-1-100-1&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#what-s-in-1-100-1&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+What&#x27;s in 1.100.1&lt;/h2&gt;
+&lt;p&gt;Rust 1.100.1 fixes a &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/issues/166229&quot;&gt;regression where some types were not inferred as having &lt;code&gt;Iterator&lt;/code&gt; impls&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;We reverted a change to the unstable &lt;code&gt;const&lt;/code&gt; version of &lt;code&gt;Iterator&lt;/code&gt; in Rust 1.100.0,
+which cannot actually be used by stable code, but accidentally prevented some types
+with valid &lt;code&gt;Iterator&lt;/code&gt; impls from being seen as actually implementing &lt;code&gt;Iterator&lt;/code&gt;.&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;contributors-to-1-100-1&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#contributors-to-1-100-1&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Contributors to 1.100.1&lt;/h3&gt;
+&lt;p&gt;Many people came together to create Rust 1.100.1. We couldn&#x27;t have done it without all of you. &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://thanks.rust-lang.org/rust/1.100.1/&quot;&gt;Thanks!&lt;/a&gt;&lt;/p&gt;
+</content>
+
+        <author>
+            <name>The Rust Release Team</name>
+        </author>
+    </entry>
+    <entry>
+        <title>Enabling the parallel frontend on nightly</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/11/16/enabling-parallel-frontend-on-nightly/" type="text/html" title="Enabling the parallel frontend on nightly" />
+        <published>2026-11-16T00:00:00+00:00</published>
+        <updated>2026-11-16T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/11/16/enabling-parallel-frontend-on-nightly/</id>
+        <content type="html" xml:base="https://blog.rust-lang.org/2026/11/16/enabling-parallel-frontend-on-nightly/">&lt;p&gt;TL;DR: We are enabling the parallel frontend of the Rust compiler on nightly by default,
+to find remaining issues in preparation for its stabilization.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;context&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#context&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Context&lt;/h2&gt;
+&lt;p&gt;The Rust compiler has been using multiple threads to compile code in its &quot;backend&quot; part (using LLVM) for a long time. However, its &quot;frontend&quot; part (which includes type checking and borrow checking) has been executing sequentially, on a single thread, which of course limits the performance of the compiler. If you are interested in a more in-depth explanation of parallelism in the Rust compiler, see this &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/2023/11/09/parallel-rustc/#existing-intraprocess-parallelism-the-back-end&quot;&gt;previous post&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;The compiler frontend actually had support for running in parallel for a long time, but it was not enabled by default due to various issues. &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/2023/11/09/parallel-rustc/&quot;&gt;Three years ago&lt;/a&gt;, we made it possible to opt into the parallel frontend on the nightly channel, with the plan to stabilize it in 2024. Clearly, we did not achieve that goal, but work on the parallel frontend was still slowly progressing in the meantime.&lt;/p&gt;
+&lt;p&gt;Last year, &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/petrochenkov&quot;&gt;Vadim Petrochenkov&lt;/a&gt;, together with several other contributors, started a coordinated effort to finally get the parallel frontend over the finish line. Since then, many long-standing issues were fixed, and its performance was improved. Now we are at a point where we would like to make it widely available. But before that, we want to find out if people encounter issues with it in the wild, which is why we are enabling it by default only on the nightly channel. Once we will be confident enough that it is working well, we want to stabilize it.&lt;/p&gt;
+&lt;p&gt;The parallel frontend has been enabled on the nightly channel by default since &lt;code&gt;nightly-2026-11-14&lt;/code&gt;.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;benefits&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#benefits&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Benefits&lt;/h2&gt;
+&lt;p&gt;The primary benefit of enabling the parallel frontend is, of course, faster compilation of Rust programs.&lt;/p&gt;
+&lt;p&gt;We benchmarked the parallel frontend in our &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rustc-perf&quot;&gt;benchmark suite&lt;/a&gt;, which measures the duration to compile the &lt;em&gt;leaf&lt;/em&gt; crate in a crate graph. As usual, the results were varied. In some benchmarks, the parallel frontend barely helped. In others, for example when performing a &lt;code&gt;cargo check&lt;/code&gt; of the &lt;code&gt;nalgebra&lt;/code&gt;, &lt;code&gt;cargo&lt;/code&gt; or &lt;code&gt;diesel&lt;/code&gt; crates, the compilation was almost three times faster, using 8 threads.&lt;/p&gt;
+&lt;p&gt;In the table below, you can find the aggregated wall-time mean change for the real-world benchmarks in our suite, when building a single crate from scratch across several configurations, compared to the same build using a sequential frontend.&lt;/p&gt;
+&lt;table&gt;&lt;thead&gt;&lt;tr&gt;&lt;th style&#x3D;&quot;text-align: center&quot;&gt;Frontend threads / Profile&lt;/th&gt;&lt;th style&#x3D;&quot;text-align: right&quot;&gt;&lt;code&gt;check&lt;/code&gt;&lt;/th&gt;&lt;th style&#x3D;&quot;text-align: right&quot;&gt;&lt;code&gt;clippy&lt;/code&gt;&lt;/th&gt;&lt;th style&#x3D;&quot;text-align: right&quot;&gt;&lt;code&gt;debug&lt;/code&gt;&lt;/th&gt;&lt;th style&#x3D;&quot;text-align: right&quot;&gt;&lt;code&gt;opt&lt;/code&gt;&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;
+&lt;tr&gt;&lt;td style&#x3D;&quot;text-align: center&quot;&gt;2&lt;/td&gt;&lt;td style&#x3D;&quot;text-align: right&quot;&gt;-21.95 %&lt;/td&gt;&lt;td style&#x3D;&quot;text-align: right&quot;&gt;-20.74 %&lt;/td&gt;&lt;td style&#x3D;&quot;text-align: right&quot;&gt;-14.2 %&lt;/td&gt;&lt;td style&#x3D;&quot;text-align: right&quot;&gt;-12.51 %&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td style&#x3D;&quot;text-align: center&quot;&gt;4&lt;/td&gt;&lt;td style&#x3D;&quot;text-align: right&quot;&gt;-37.99 %&lt;/td&gt;&lt;td style&#x3D;&quot;text-align: right&quot;&gt;-36.01 %&lt;/td&gt;&lt;td style&#x3D;&quot;text-align: right&quot;&gt;-29.14 %&lt;/td&gt;&lt;td style&#x3D;&quot;text-align: right&quot;&gt;-23.67 %&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td style&#x3D;&quot;text-align: center&quot;&gt;8&lt;/td&gt;&lt;td style&#x3D;&quot;text-align: right&quot;&gt;-44.23 %&lt;/td&gt;&lt;td style&#x3D;&quot;text-align: right&quot;&gt;-41.76 %&lt;/td&gt;&lt;td style&#x3D;&quot;text-align: right&quot;&gt;-36.1 %&lt;/td&gt;&lt;td style&#x3D;&quot;text-align: right&quot;&gt;-27.88 %&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;&lt;/table&gt;
+&lt;p&gt;It is clear that the parallelization is not perfect, and we definitely plan to invest more effort into improving its performance. Nevertheless, with 8 threads, it can make the end-to-end compilation time of &lt;code&gt;cargo check&lt;/code&gt; ~2x faster for several crates that we tested, which is still quite an improvement.&lt;/p&gt;
+&lt;p&gt;The performance benefits for incremental rebuilds are much more modest, and also very hard to compare, because the performance of rebuilds depends on what was changed and how were the codegen units laid out. In our benchmark suite, we saw a mean improvement of 3-5% for incremental rebuilds. But we currently do not have great benchmarks for this use-case, so your results might vary.&lt;/p&gt;
+&lt;p&gt;We can also zoom in on an individual crate. Here is a chart of how the wall-time scales when compiling the &lt;code&gt;nalgebra 0.33&lt;/code&gt; crate, for a full non-incremental build (&lt;code&gt;full&lt;/code&gt;), full incremental build (&lt;code&gt;incr-full&lt;/code&gt;) and an incremental rebuild (&lt;code&gt;incr-patched&lt;/code&gt;) across several build configurations:&lt;/p&gt;
+&lt;p&gt;&lt;img src&#x3D;&quot;https://blog.rust-lang.org/2026/11/16/enabling-parallel-frontend-on-nightly/nalgebra-0.33.png&quot; alt&#x3D;&quot;Nalgebra benchmark results&quot; /&gt;&lt;/p&gt;
+&lt;p&gt;What is interesting to note is that enabling the parallel frontend can actually also make the backend faster, for reasons explained &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/2023/11/09/parallel-rustc/#new-intraprocess-parallelism-the-front-end&quot;&gt;here&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;It is important to note that all benchmark results presented above measured only the compilation of a single crate. When compiling a whole crate graph, your CPU cores might already be saturated because of backend (LLVM) parallelism or by Cargo compiling multiple crates in parallel. So the final performance effect will vary heavily based on the workload that you are running, and on the number of cores that you have available.&lt;/p&gt;
+&lt;p&gt;We also benchmarked &lt;code&gt;cargo check&lt;/code&gt; end-to-end (checking the whole crate graph) on the &lt;code&gt;cargo&lt;/code&gt; crate itself on a machine with 8 CPU cores. With 8 threads, it resulted in a ~15% end-to-end improvement:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;36.7s with 1 frontend thread&lt;/li&gt;
+&lt;li&gt;35.1s with 2 frontend threads&lt;/li&gt;
+&lt;li&gt;31.9s with 4 frontend threads&lt;/li&gt;
+&lt;li&gt;30.8s with 8 frontend threads&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;As can be seen from the results above, when the CPU cores are already saturated with parallel crate compilation and LLVM, the positive effect of the parallel frontend is reduced.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;tuning-the-thread-count&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#tuning-the-thread-count&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Tuning the thread count&lt;/h2&gt;
+&lt;p&gt;At the start, the nightly toolchain will default to the parallel frontend using only &lt;code&gt;2&lt;/code&gt; threads. This is a conservative choice that should still allow us to find potential issues while not increasing memory usage a lot at the same time.&lt;/p&gt;
+&lt;p&gt;If you want to test out the performance with different thread counts, you can override the number of threads used for the frontend using the &lt;code&gt;--jobs-frontend&lt;/code&gt; compiler flag. It can be specified either in the &lt;code&gt;RUSTFLAGS&lt;/code&gt; environment variable, or you can put it into a &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/cargo/reference/config.html&quot;&gt;&lt;code&gt;.cargo/config.toml&lt;/code&gt;&lt;/a&gt; file:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;toml&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;[&lt;/span&gt;&lt;span&gt;build&lt;/span&gt;&lt;span&gt;]&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;rustflags&lt;/span&gt;&lt;span&gt; &#x3D;&lt;/span&gt;&lt;span&gt; [&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-2 z-d-13&quot;&gt;&amp;quot;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-19 z-d-13&quot;&gt;-Zunstable-options&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-2 z-d-13&quot;&gt;&amp;quot;&lt;/span&gt;&lt;span&gt;,&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-2 z-d-13&quot;&gt; &amp;quot;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-19 z-d-13&quot;&gt;--jobs-frontend&#x3D;8&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-2 z-d-13&quot;&gt;&amp;quot;&lt;/span&gt;&lt;span&gt;]&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;Currently, the performance of the parallel frontend will likely not scale very well above ~8 threads, but you can try it on your workload to test what happens. Note that using higher thread counts will likely lead to higher memory usage of the compiler, and in extreme cases it might cause you to run out of memory.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;limitations-and-known-issues&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#limitations-and-known-issues&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Limitations and known issues&lt;/h2&gt;
+&lt;p&gt;Due to the used parallelism, the produced order of diagnostics might not be deterministic when using the parallel frontend.&lt;/p&gt;
+&lt;p&gt;In some situations, the generated binary might also not be reproducible, though we currently consider these cases bugs, and we would like to identify them and fix them.&lt;/p&gt;
+&lt;p&gt;There are currently some &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/issues?q&#x3D;state%3Aopen%20label%3AA-reproducibility%20label%3AA-parallel-compiler&quot;&gt;known issues&lt;/a&gt; related to the reproducibility of the Rust compiler when using the parallel frontend, which are being worked on.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;how-do-i-opt-out&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#how-do-i-opt-out&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+How do I opt out?&lt;/h2&gt;
+&lt;p&gt;To reiterate: this is only being enabled on nightly for now. If you are using the stable toolchain, you will still be using the sequential frontend by default.&lt;/p&gt;
+&lt;p&gt;If you want to disable the parallel frontend on the nightly channel, pass &lt;code&gt;-Zunstable-options --jobs-frontend&#x3D;1&lt;/code&gt; to &lt;code&gt;rustc&lt;/code&gt;, either via the &lt;code&gt;RUSTFLAGS&lt;/code&gt; environment variable, or with the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/cargo/reference/config.html&quot;&gt;&lt;code&gt;.cargo/config.toml&lt;/code&gt;&lt;/a&gt; configuration file:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;toml&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;[&lt;/span&gt;&lt;span&gt;build&lt;/span&gt;&lt;span&gt;]&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;rustflags&lt;/span&gt;&lt;span&gt; &#x3D;&lt;/span&gt;&lt;span&gt; [&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-2 z-d-13&quot;&gt;&amp;quot;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-19 z-d-13&quot;&gt;-Zunstable-options&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-2 z-d-13&quot;&gt;&amp;quot;&lt;/span&gt;&lt;span&gt;,&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-2 z-d-13&quot;&gt; &amp;quot;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-19 z-d-13&quot;&gt;--jobs-frontend&#x3D;1&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-2 z-d-13&quot;&gt;&amp;quot;&lt;/span&gt;&lt;span&gt;]&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;If you have to do this for some reason, please do tell us why &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/issues/113349&quot;&gt;on GitHub&lt;/a&gt; or &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rust-lang.zulipchat.com/#narrow/channel/187679-t-compiler.2Fparallel-rustc/topic/Parallel.20frontend.20issues/with/624551811&quot;&gt;on Zulip&lt;/a&gt;. We would especially like to know about any compiler crashes that you encounter, or the produced binaries not being reproducible when the parallel frontend is enabled.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;what-s-next&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#what-s-next&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+What&#x27;s next?&lt;/h2&gt;
+&lt;p&gt;Over the next few months, we will be monitoring GitHub and Zulip for any reported issues about the parallel frontend. Once we have enough confidence that it is working well, and there are no major issues, we would like to move forward and finally stabilize it.&lt;/p&gt;
+&lt;p&gt;We would also like to improve its performance, and make more things parallel. So far, a lot of the work on the parallel frontend has been focused on making it work correctly, rather than tuning its performance down to the last percent. We thus expect that we might still be able to make further performance improvements to it.&lt;/p&gt;
+&lt;p&gt;We would also like to make more parts of the frontend actually parallel, as some parts are currently still sequential even if parallelism is enabled. There is some ongoing work on this. Last year, we had a Google Summer of Code project focused on enabling &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/2025/11/18/gsoc-2025-results/#improving-the-rustc-parallel-frontend-parallel-macro-expansion&quot;&gt;parallel macro expansion and name resolution&lt;/a&gt;, and there is also an open &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/pull/163495&quot;&gt;pull request&lt;/a&gt; for parallelizing the lowering of the Abstract Syntax Tree (AST) to the High-Level Intermediate Representation (HIR). More work remains to be done on this front.&lt;/p&gt;
+</content>
+
+        <author>
+            <name>Jakub Beránek</name>
+        </author>
+    </entry>
+    <entry>
+        <title>Announcing Rust 1.100.0</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/" type="text/html" title="Announcing Rust 1.100.0" />
+        <published>2026-11-12T00:00:00+00:00</published>
+        <updated>2026-11-12T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/</id>
+        <content type="html" xml:base="https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/">&lt;p&gt;The Rust team is happy to announce a new version of Rust, 1.100.0. Rust is a programming language empowering everyone to build reliable and efficient software.&lt;/p&gt;
+&lt;p&gt;If you have a previous version of Rust installed via &lt;code&gt;rustup&lt;/code&gt;, you can get 1.100.0 with:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;shellsession&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;$&lt;/span&gt;&lt;span&gt; rustup update stable&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;If you don&#x27;t have it already, you can get &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://www.rust-lang.org/install.html&quot;&gt;&lt;code&gt;rustup&lt;/code&gt;&lt;/a&gt; from the appropriate page on our website, and check out the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/releases.html#version-11000-2026-11-12&quot;&gt;detailed release notes for 1.100.0&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;If you&#x27;d like to help us out by testing future releases, you might consider updating locally to use the beta channel (&lt;code&gt;rustup default beta&lt;/code&gt;) or the nightly channel (&lt;code&gt;rustup default nightly&lt;/code&gt;). Please &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/issues/new/choose&quot;&gt;report&lt;/a&gt; any bugs you might come across!&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;what-s-in-1-100-0-stable&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#what-s-in-1-100-0-stable&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+What&#x27;s in 1.100.0 stable&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/#never-type&quot;&gt;Never type&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/#allocator-api&quot;&gt;&lt;code&gt;Allocator&lt;/code&gt; API&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/#dropguard-run-a-closure-on-every-exit-path&quot;&gt;&lt;code&gt;DropGuard&lt;/code&gt; API&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/#conjuring-zero-sized-types&quot;&gt;Conjuring zero-sized types&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/#reporting-unused-dependencies-in-cargo&quot;&gt;Reporting unused dependencies in Cargo&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/#reducing-cargo-cache-collisions&quot;&gt;Reducing Cargo cache collisions&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/#cargo-min-publish-age-a-k-a-dependency-cooldowns&quot;&gt;Cargo min-publish-age&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/#stabilized-apis&quot;&gt;Stabilized APIs&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id&#x3D;&quot;never-type&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#never-type&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Never type&lt;/h3&gt;
+&lt;p&gt;After 10 years and 5 failed stabilization attempts, &lt;strong&gt;the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/primitive.never.html&quot;&gt;never type&lt;/a&gt; is finally stable&lt;/strong&gt;! This also completes the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://goals.rust-lang.org/2026/stabilize-never-type.html&quot;&gt;project goal&lt;/a&gt; for this work.&lt;/p&gt;
+&lt;p&gt;The never type, spelled &lt;code&gt;!&lt;/code&gt; in code, is the canonical uninhabited type. It represents the type of diverging computations – computations which never resolve to any value – where any code that follows is unreachable. Expressions that terminate control flow, such as &lt;code&gt;return&lt;/code&gt;, &lt;code&gt;break&lt;/code&gt;, and &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/process/fn.exit.html&quot;&gt;&lt;code&gt;std::process::exit&lt;/code&gt;&lt;/a&gt;, also have the type &lt;code&gt;!&lt;/code&gt;.&lt;/p&gt;
+&lt;p&gt;Since having a value of the never type is impossible, Rust permits a never-to-any coercion, allowing to turn &lt;code&gt;!&lt;/code&gt; into any other type (this is what distinguishes it from any other uninhabited types). This can be used, for example, to not return a value from one of the branches of a &lt;code&gt;match&lt;/code&gt; or an &lt;code&gt;if&lt;/code&gt;:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;rust&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;fn&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt; mrrrow&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;option&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;:&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt; Option&lt;/span&gt;&lt;span&gt;&amp;lt;&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;u32&lt;/span&gt;&lt;span&gt;&amp;gt;&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span&gt; {&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;    let&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; value&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14&quot;&gt; &#x3D;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-11&quot;&gt; match&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; option&lt;/span&gt;&lt;span&gt; {&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt;        //&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-12 z-d-7&quot;&gt; &#x60;x&#x60; has type &#x60;u32&#x60;&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;        Some&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;x&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt; &#x3D;&amp;gt;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; x&lt;/span&gt;&lt;span&gt;,&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt;        //&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-12 z-d-7&quot;&gt; &#x60;return&#x60; has type &#x60;!&#x60;, which is then coerced to &#x60;u32&#x60;,&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt;        //&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-12 z-d-7&quot;&gt; allowing the &#x60;match&#x60; to pass type checking.&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;        None&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt; &#x3D;&amp;gt;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-11&quot;&gt; return&lt;/span&gt;&lt;span&gt;,&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;    }&lt;/span&gt;&lt;span&gt;;&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt;    //&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-12 z-d-7&quot;&gt; ...&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;}&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;While the never type could already be used and observed this way, and even named in the return type of functions (&lt;code&gt;-&amp;gt; !&lt;/code&gt;), this release allows naming the never type anywhere:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;rust&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;fn&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt; infallible_unwrap&lt;/span&gt;&lt;span&gt;&amp;lt;&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;T&lt;/span&gt;&lt;span&gt;&amp;gt;&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;res&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;:&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt; Result&lt;/span&gt;&lt;span&gt;&amp;lt;&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;T&lt;/span&gt;&lt;span&gt;,&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14&quot;&gt; !&lt;/span&gt;&lt;span&gt;&amp;gt;&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt; -&amp;gt;&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt; T&lt;/span&gt;&lt;span&gt; {&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt;    //&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-12 z-d-7&quot;&gt; ^^ writing &#x60;Result&amp;lt;_, !&amp;gt;&#x60; was not allowed before&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;    let&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt; Ok&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;v&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14&quot;&gt; &#x3D;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; res&lt;/span&gt;&lt;span&gt;;&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;    v&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;}&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;Additionally this release changes &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/convert/type.Infallible.html&quot;&gt;&lt;code&gt;Infallible&lt;/code&gt;&lt;/a&gt; to be an alias to the never type. That makes all old APIs that used &lt;code&gt;Infallible&lt;/code&gt; be compatible with using &lt;code&gt;!&lt;/code&gt;. This was the plan ever since the introduction of &lt;code&gt;Infallible&lt;/code&gt; and is one of the reasons why the never type stabilization was so hard (waffle gave a &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://www.youtube.com/watch?v&#x3D;3jM4cnEVrLc&quot;&gt;talk&lt;/a&gt; about some of the troubles of the stabilization).&lt;/p&gt;
+&lt;p&gt;Unfortunately, to allow changing &lt;code&gt;Infallible&lt;/code&gt;, we had to introduce a breaking change. This release changes the &quot;never type fallback&quot; from &lt;code&gt;()&lt;/code&gt; to &lt;code&gt;!&lt;/code&gt; in editions &lt;strong&gt;before&lt;/strong&gt; 2024 (i.e. 2015, 2018, and 2021), similarly to what has &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/edition-guide/rust-2024/never-type-fallback.html&quot;&gt;already been done in edition 2024&lt;/a&gt;. This should largely be unnoticeable, but can affect code in some rare cases (for example when ignoring a result of a function returning a generic parameter). Note that this change might also make the compiler detect more code as unreachable.&lt;/p&gt;
+&lt;p&gt;We tried to minimize the impact of this breaking change as much as possible, by providing future compatibility warnings far in advance and releasing fixes to public crates that have been broken by this. If a dependency is failing due to issues with the never type, consider updating it, as a fix might have already been released for it.&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;allocator-api&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#allocator-api&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+&lt;code&gt;Allocator&lt;/code&gt; API&lt;/h3&gt;
+&lt;p&gt;This release brings about the stabilization of the core parts of &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/issues/32838&quot;&gt;&lt;code&gt;allocator_api&lt;/code&gt;&lt;/a&gt;, enabling library authors to define custom allocators that can be used together with certain standard library types - currently &lt;code&gt;Vec&lt;/code&gt; and &lt;code&gt;Box&lt;/code&gt;. These are enabled through the newly-stabilized &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/std/alloc/trait.Allocator.html&quot;&gt;&lt;code&gt;Allocator&lt;/code&gt;&lt;/a&gt; trait.&lt;/p&gt;
+&lt;p&gt;This is the foundation of the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://goals.rust-lang.org/2026/allocators-1.0.html&quot;&gt;Allocators 1.0 project goal&lt;/a&gt;. A lot remains to be done still, including expanding the API surface usable with custom allocators and stabilizing their use on more collections and pointer types; with the core trait and design out of the way though, expect to see more being stabilized soon!&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;dropguard-run-a-closure-on-every-exit-path&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#dropguard-run-a-closure-on-every-exit-path&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+&lt;code&gt;DropGuard&lt;/code&gt;: run a closure on every exit path&lt;/h3&gt;
+&lt;p&gt;The &lt;code&gt;Drop&lt;/code&gt; trait in Rust makes it possible to run code when a variable goes out of scope, regardless of whether we &lt;code&gt;return&lt;/code&gt;, &lt;code&gt;?&lt;/code&gt;, or panic. &lt;code&gt;Drop&lt;/code&gt; being a part of types means that &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.skylight.io/rust-means-never-having-to-close-a-socket/&quot;&gt;in Rust you never have to close a socket&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;Implementing &lt;code&gt;Drop&lt;/code&gt; can however feel a little inconvenient when all you want is to run some code unconditionally when a function exits. This is why we’re introducing &lt;code&gt;core::mem::DropGuard&lt;/code&gt;: a new helper type that runs a closure when dropped.&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;DropGuard&lt;/code&gt; takes two arguments: a variable and a closure. It implements &lt;code&gt;Deref&lt;/code&gt; and &lt;code&gt;DerefMut&lt;/code&gt; so you can keep working with the variable as normal. But when dropped it runs the closure and consumes the variable.&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;DropGuard&lt;/code&gt; also implements a &lt;code&gt;dismiss&lt;/code&gt; associated function&lt;sup class&#x3D;&quot;footnote-reference&quot; id&#x3D;&quot;fr-not_a_method-1&quot;&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/#fn-not_a_method&quot;&gt;[1]&lt;/a&gt;&lt;/sup&gt; which returns the variable from the guard without running the destructor. This makes it possible to quickly implement all-or-nothing transaction-like APIs with a rollback. Here is an example implementing a parser which uses a guard to roll back mutations in case of failure:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;rust&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;use&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt; std&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;::&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;mem&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;::&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;DropGuard&lt;/span&gt;&lt;span&gt;;&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;use&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt; std&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;::&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;num&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;::&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;ParseIntError&lt;/span&gt;&lt;span&gt;;&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt;///&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt; Attempt to parse all &#x60;strings&#x60; and push them into &#x60;nums&#x60;.&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt;///&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt; If parsing any of them fails, &#x60;nums&#x60; remains unchanged.&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;fn&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt; parse_all&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;nums&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;:&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt; &amp;amp;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;mut&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt; Vec&lt;/span&gt;&lt;span&gt;&amp;lt;&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;u32&lt;/span&gt;&lt;span&gt;&amp;gt;&lt;/span&gt;&lt;span&gt;,&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; strings&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;:&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt; &amp;amp;&lt;/span&gt;&lt;span&gt;[&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;&amp;amp;&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;str&lt;/span&gt;&lt;span&gt;]&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt; -&amp;gt;&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt; Result&lt;/span&gt;&lt;span&gt;&amp;lt;&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span&gt;,&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt; ParseIntError&lt;/span&gt;&lt;span&gt;&amp;gt;&lt;/span&gt;&lt;span&gt; {&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;    let&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; len&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14&quot;&gt; &#x3D;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; nums&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;.&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt;len&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span&gt;;&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;    let&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt; mut&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; nums&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14&quot;&gt; &#x3D;&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt; DropGuard&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;::&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt;new&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;nums&lt;/span&gt;&lt;span&gt;,&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt; move&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14&quot;&gt; |&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;nums&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14&quot;&gt;|&lt;/span&gt;&lt;span&gt; {&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;        nums&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;.&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt;truncate&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;len&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span&gt;;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt;    //&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-12 z-d-7&quot;&gt; ← 1. Reset the vec on failure&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;    }&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span&gt;;&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-11&quot;&gt;    for&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; s&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt; in&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; strings&lt;/span&gt;&lt;span&gt; {&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;        nums&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;.&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt;push&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;s&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;.&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt;parse&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;?&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span&gt;;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt; //&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-12 z-d-7&quot;&gt; ← 2. If &#x60;?&#x60; returns an error, roll back&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;    }&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;    DropGuard&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;::&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt;dismiss&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;nums&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span&gt;;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt;  //&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-12 z-d-7&quot;&gt; ← 3. Parsing successful, dismiss the guard&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;    Ok&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;}&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;h3 id&#x3D;&quot;conjuring-zero-sized-types&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#conjuring-zero-sized-types&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Conjuring zero-sized types&lt;/h3&gt;
+&lt;p&gt;As Rust&#x27;s &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/unsafe-code-guidelines&quot;&gt;unsafe code guidelines&lt;/a&gt; are still being decided, it became clear that it would be very useful to decide what exactly it means to create zero-sized types in an unsafe way, and what we should recommend for people to do this.&lt;/p&gt;
+&lt;p&gt;This question is answered in Rust 1.100 with a single function: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/mem/fn.conjure_zst.html&quot;&gt;&lt;code&gt;std::mem::conjure_zst&lt;/code&gt;&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;Instead of transmuting &lt;code&gt;()&lt;/code&gt;, &lt;code&gt;MaybeUninit::uninit().assume_init()&lt;/code&gt;, or various other incantations, this is the dedicated way to create a value of a zero-sized type when you know that doing so is safe to do. If an inhabited type has no size, we know exactly what value it must be: nothing.&lt;/p&gt;
+&lt;p&gt;Of course, APIs often rely on the inability to construct such types for safety, and that&#x27;s why this function is unsafe. For example, PyO3&#x27;s &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://docs.rs/pyo3/0.30.1/pyo3/marker/struct.Python.html&quot;&gt;&lt;code&gt;Python&amp;lt;&#x27;py&amp;gt;&lt;/code&gt;&lt;/a&gt; is a zero-sized marker token that represents holding the Python GIL (global interpreter lock). Many of Python&#x27;s APIs require holding this lock to be safe, but conjuring a token from thin air would allow safe PyO3 calls to violate that precondition.&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;reporting-unused-dependencies-in-cargo&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#reporting-unused-dependencies-in-cargo&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Reporting unused dependencies in Cargo&lt;/h3&gt;
+&lt;p&gt;Building dependencies that are no longer used or are only needed for specific platforms can slow down builds.
+Rustc has the &lt;code&gt;unused_crate_dependencies&lt;/code&gt; lint for this but it has false positives when used with Cargo because dependencies may be shared between multiple build targets, e.g. &lt;code&gt;dependencies.tracing-subscriber&lt;/code&gt; being available for every &lt;code&gt;bin&lt;/code&gt; in a package when only some may use it.&lt;/p&gt;
+&lt;p&gt;Cargo now reports unused dependencies to users, e.g.&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;plain&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;warning: unused dependency &#x60;tracing-subscriber&#x60;&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;  --&amp;gt; Cargo.toml:23:1&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;   |&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;23 | tracing-subscriber.workspace &#x3D; true&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;   | ^^^^^^^^^^^^^^^^^^&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;   |&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;   &#x3D; note: &#x60;cargo::unused_dependencies&#x60; is set to &#x60;warn&#x60; by default&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;help: consider removing the dependency on &#x60;tracing-subscriber&#x60;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;A limitation of this warning is that it will only appear when building every build target that may use an entry in a dependencies table.
+For example, running &lt;code&gt;cargo check --bin foo&lt;/code&gt; won&#x27;t show warnings for unused &lt;code&gt;[dependencies]&lt;/code&gt; because another &lt;code&gt;bin&lt;/code&gt; may be present that uses them.
+No warning will be shown for unused &lt;code&gt;dev-dependencies&lt;/code&gt; because there isn&#x27;t a way to ensure every development build target is built.&lt;/p&gt;
+&lt;p&gt;This warning is being introduced as part of a new linting system for Cargo, controlled by the &lt;code&gt;[lints.cargo]&lt;/code&gt; table in &lt;code&gt;Cargo.toml&lt;/code&gt;, completing this &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://goals.rust-lang.org/2026/cargo-lints.html&quot;&gt;project goal&lt;/a&gt;. See also the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/cargo/reference/lints.html&quot;&gt;other lints that have been introduced&lt;/a&gt;.&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;reducing-cargo-cache-collisions&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#reducing-cargo-cache-collisions&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Reducing Cargo cache collisions&lt;/h3&gt;
+&lt;p&gt;Cargo builds all libraries and binaries in the &lt;code&gt;build-dir&lt;/code&gt; and then uplifts final artifacts to the &lt;code&gt;target-dir&lt;/code&gt;. At this time, these share a common parent directory.
+Different build configurations, like &lt;code&gt;--features&lt;/code&gt;, can lead to different copies of libraries and binaries in the &lt;code&gt;build-dir&lt;/code&gt;.
+These copies are kept unique by a build-configuration hash but this hash was not always applied due to platform constraints.
+This can lead to extra rebuilds, missed rebuilds, confusion over what binaries or libraries are used, and so on.
+These problems get exacerbated when sharing a &lt;code&gt;build-dir&lt;/code&gt; across git worktrees.&lt;/p&gt;
+&lt;p&gt;The &lt;code&gt;build-dir&lt;/code&gt; now consistently applies the build-configuration hash to all content by organizing the directories around their build step, rather than their file type, and moving the hash from a file&#x27;s name to the parent directory.&lt;/p&gt;
+&lt;p&gt;This work began with the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://goals.rust-lang.org/2025h2/cargo-build-dir-layout.html&quot;&gt;build directory layout project goal&lt;/a&gt; in 2025, and its stabilization is a milestone toward a new &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://goals.rust-lang.org/2026/cargo-cross-workspace-cache.html&quot;&gt;project goal&lt;/a&gt;, unblocking future improvements such as cache garbage collection, cross-workspace cache de-duplication, cross-workspace caching, and fine grain locking.&lt;/p&gt;
+&lt;p&gt;We previously published a &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/2026/03/13/call-for-testing-build-dir-layout-v2/&quot;&gt;call for testing&lt;/a&gt; for the changes that are now taking effect.
+While this is an internal change, this may break build processes and tests that had workarounds for missing or incomplete features.
+In some cases, the workaround is no longer needed.
+See &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/cargo/issues/17287&quot;&gt;cargo#17287&lt;/a&gt; for possible solutions and to add any new use cases.&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;cargo-min-publish-age-a-k-a-dependency-cooldowns&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#cargo-min-publish-age-a-k-a-dependency-cooldowns&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Cargo min-publish-age a.k.a. dependency cooldowns&lt;/h3&gt;
+&lt;p&gt;Malicious versions of packages are often caught within hours or days after being published, by either automated scanners or by the community.
+Rust 1.100 stabilizes Cargo&#x27;s min-publish-age aware dependency resolution, which lets you wait for that window before it picks up newly published versions.
+This practice is also known as dependency cooldowns.&lt;/p&gt;
+&lt;p&gt;You can opt in via &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/cargo/reference/config.html#registryglobal-min-publish-age&quot;&gt;&lt;code&gt;.cargo/config.toml&lt;/code&gt;&lt;/a&gt;:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;toml&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;[&lt;/span&gt;&lt;span&gt;registry&lt;/span&gt;&lt;span&gt;]&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;global-min-publish-age&lt;/span&gt;&lt;span&gt; &#x3D;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-2 z-d-13&quot;&gt; &amp;quot;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-19 z-d-13&quot;&gt;3 days&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-2 z-d-13&quot;&gt;&amp;quot;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;When selecting versions, Cargo now skips any version published more recently than that, and tells you what it held back:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;shellsession&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;$&lt;/span&gt;&lt;span&gt; cargo update&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;    Updating crates.io index&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;     Locking 2 packages to highest compatible version as of min-publish-age&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;      Adding cc v1.11.0 (available: v1.18.0, published 3 hours ago)&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;      Adding clap 4.6.7 (available: 4.6.9, published 2 days ago)&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;When a new version is needed right away, you can override the check for a single update:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;shellsession&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;$&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14&quot;&gt;&#x3D;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-13&quot;&gt;a&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-13&quot;&gt;l&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-13&quot;&gt;l&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-13&quot;&gt;o&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-13&quot;&gt;w&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt; cargo&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-13&quot;&gt; update&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-13&quot;&gt; clap&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-4&quot;&gt; -&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-4&quot;&gt;-precise&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-16 z-d-10&quot;&gt; 4.6.9&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;    Updating crates.io index&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;    Updating clap 4.6.7 -&amp;gt; clap 4.6.9 (published 2 days ago, minimum age 3 days)&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;The newer version will be recorded in &lt;code&gt;Cargo.lock&lt;/code&gt; and kept from then on until a later &lt;code&gt;cargo update&lt;/code&gt; re-resolves it.&lt;/p&gt;
+&lt;p&gt;A few things to keep in mind:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;This depends on the registry recording when each version was published.
+Versions without a &lt;code&gt;pubtime&lt;/code&gt; field in the index are never held back.&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;code&gt;cargo install&lt;/code&gt; ignores the minimum publish age, for both the installed crate and its dependencies.
+Pin a version with &lt;code&gt;cargo install foo@1.2.3&lt;/code&gt; if needed.&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;Cooldowns reduce the risk from some supply chain attacks but are not a complete defense on their own.
+Please keep reviewing dependency updates as you otherwise would.&lt;/p&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Further work to protect the ecosystem is planned under the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://goals.rust-lang.org/2026/crates-io-supply-chain-hardening.html&quot;&gt;crates.io supply chain hardening project goal&lt;/a&gt;, including quarantine support and automated detection of suspicious releases.&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;stabilized-apis&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#stabilized-apis&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Stabilized APIs&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/vec/struct.Vec.html#impl-PartialEq%3CCow%3C&amp;#x27;_,+%5BU%5D%3E%3E-for-Vec%3CT,+A%3E&quot;&gt;&lt;code&gt;impl PartialEq&amp;lt;Cow&amp;lt;&#x27;_, [U]&amp;gt;&amp;gt; for Vec&amp;lt;T, A&amp;gt;&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/primitive.slice.html#impl-PartialEq%3CCow%3C&amp;#x27;_,+%5BU%5D%3E%3E-for-%26%5BT%5D&quot;&gt;&lt;code&gt;impl PartialEq&amp;lt;Cow&amp;lt;&#x27;_, [U]&amp;gt;&amp;gt; for &amp;amp;[T]&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/primitive.slice.html#impl-PartialEq%3CCow%3C&amp;#x27;_,+%5BU%5D%3E%3E-for-%26mut+%5BT%5D&quot;&gt;&lt;code&gt;impl PartialEq&amp;lt;Cow&amp;lt;&#x27;_, [U]&amp;gt;&amp;gt; for &amp;amp;mut [T]&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/alloc/trait.Allocator.html&quot;&gt;&lt;code&gt;std::alloc::Allocator&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/alloc/struct.Global.html&quot;&gt;&lt;code&gt;std::alloc::Global&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/alloc/struct.System.html&quot;&gt;&lt;code&gt;std::alloc::System&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/alloc/trait.Allocator.html#impl-Allocator-for-Global&quot;&gt;&lt;code&gt;impl Allocator for Global&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/alloc/trait.Allocator.html#impl-Allocator-for-System&quot;&gt;&lt;code&gt;impl Allocator for System&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/alloc/trait.Allocator.html#impl-Allocator-for-%26A&quot;&gt;&lt;code&gt;impl&amp;lt;A: Allocator&amp;gt; Allocator for &amp;amp;A&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/alloc/trait.Allocator.html#impl-Allocator-for-Box%3CT,+A%3E&quot;&gt;&lt;code&gt;impl&amp;lt;T: Allocator, A: Allocator&amp;gt; Allocator for Box&amp;lt;T, A&amp;gt;&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/alloc/trait.Allocator.html#impl-Allocator-for-%26mut+A&quot;&gt;&lt;code&gt;impl&amp;lt;A: Allocator&amp;gt; Allocator for &amp;amp;mut A&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/alloc/trait.Allocator.html#impl-Allocator-for-Arc%3CT,+A%3E&quot;&gt;&lt;code&gt;impl&amp;lt;T: Allocator, A: Allocator&amp;gt; Allocator for Arc&amp;lt;T, A&amp;gt;&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/alloc/trait.Allocator.html#impl-Allocator-for-Rc%3CT,+A%3E&quot;&gt;&lt;code&gt;impl&amp;lt;T: Allocator, A: Allocator&amp;gt; Allocator for Rc&amp;lt;T, A&amp;gt;&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/boxed/struct.Box.html#method.new_in&quot;&gt;&lt;code&gt;Box::new_in&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/boxed/struct.Box.html#method.from_raw_in&quot;&gt;&lt;code&gt;Box::from_raw_in&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/boxed/struct.Box.html#method.from_non_null_in&quot;&gt;&lt;code&gt;Box::from_non_null_in&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/boxed/struct.Box.html#method.into_raw_with_allocator&quot;&gt;&lt;code&gt;Box::into_raw_with_allocator&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/boxed/struct.Box.html#method.into_non_null_with_allocator&quot;&gt;&lt;code&gt;Box::into_non_null_with_allocator&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/boxed/struct.Box.html#method.allocator&quot;&gt;&lt;code&gt;Box::allocator&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/vec/struct.Vec.html#method.new_in&quot;&gt;&lt;code&gt;Vec::new_in&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/vec/struct.Vec.html#method.with_capacity_in&quot;&gt;&lt;code&gt;Vec::with_capacity_in&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/vec/struct.Vec.html#method.from_raw_parts_in&quot;&gt;&lt;code&gt;Vec::from_raw_parts_in&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/vec/struct.Vec.html#method.from_parts_in&quot;&gt;&lt;code&gt;Vec::from_parts_in&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/vec/struct.Vec.html#method.into_raw_parts_with_allocator&quot;&gt;&lt;code&gt;Vec::into_raw_parts_with_allocator&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/vec/struct.Vec.html#method.into_parts_with_allocator&quot;&gt;&lt;code&gt;Vec::into_parts_with_allocator&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/vec/struct.Vec.html#method.allocator&quot;&gt;&lt;code&gt;Vec::allocator&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/os/windows/process/trait.ChildExt.html#tymethod.main_thread_handle&quot;&gt;&lt;code&gt;Child::main_thread_handle&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/sync/struct.Once.html#impl-Default-for-Once&quot;&gt;&lt;code&gt;impl Default for std::sync::Once&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/primitive.bool.html#method.toggle&quot;&gt;&lt;code&gt;bool::toggle&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/boxed/struct.Box.html#method.take&quot;&gt;&lt;code&gt;Box::take&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/boxed/struct.Box.html#method.map&quot;&gt;&lt;code&gt;Box::map&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/rc/struct.Rc.html#method.map&quot;&gt;&lt;code&gt;Rc::map&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/sync/struct.Arc.html#method.map&quot;&gt;&lt;code&gt;Arc::map&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/primitive.never.html#impl-AsRef%3CT%3E-for-!&quot;&gt;&lt;code&gt;impl AsRef&amp;lt;T&amp;gt; for !&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/primitive.never.html#impl-AsMut%3CT%3E-for-!&quot;&gt;&lt;code&gt;impl AsMut&amp;lt;T&amp;gt; for !&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/core/mem/struct.DropGuard.html&quot;&gt;&lt;code&gt;core::mem::DropGuard&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/core/mem/fn.conjure_zst.html&quot;&gt;&lt;code&gt;core::mem::conjure_zst&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/cell/struct.UnsafeCell.html#method.replace&quot;&gt;&lt;code&gt;UnsafeCell::replace&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/cell/struct.UnsafeCell.html#method.as_ref_unchecked&quot;&gt;&lt;code&gt;UnsafeCell::as_ref_unchecked&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/cell/struct.UnsafeCell.html#method.as_mut_unchecked&quot;&gt;&lt;code&gt;UnsafeCell::as_mut_unchecked&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/primitive.str.html#method.trim_prefix&quot;&gt;&lt;code&gt;str::trim_prefix&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/primitive.str.html#method.trim_suffix&quot;&gt;&lt;code&gt;str::trim_suffix&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/primitive.slice.html#method.trim_prefix&quot;&gt;&lt;code&gt;[T]::trim_prefix&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/primitive.slice.html#method.trim_suffix&quot;&gt;&lt;code&gt;[T]::trim_suffix&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/path/struct.Path.html#method.trim_prefix&quot;&gt;&lt;code&gt;Path::trim_prefix&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/vec/struct.Vec.html#method.from_fn&quot;&gt;&lt;code&gt;Vec::from_fn&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/os/windows/process/trait.CommandExt.html#tymethod.show_window&quot;&gt;&lt;code&gt;os::windows::process::CommandExt::show_window&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id&#x3D;&quot;other-changes&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#other-changes&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Other changes&lt;/h3&gt;
+&lt;p&gt;Check out everything that changed in &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/releases/tag/1.100.0&quot;&gt;Rust&lt;/a&gt;, &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/nightly/cargo/CHANGELOG.html#cargo-1100-2026-11-12&quot;&gt;Cargo&lt;/a&gt;, and &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust-clippy/blob/master/CHANGELOG.md#rust-1100&quot;&gt;Clippy&lt;/a&gt;.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;contributors-to-1-100-0&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#contributors-to-1-100-0&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Contributors to 1.100.0&lt;/h2&gt;
+&lt;p&gt;Many people came together to create Rust 1.100.0. We couldn&#x27;t have done it without all of you. &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://thanks.rust-lang.org/rust/1.100.0/&quot;&gt;Thanks!&lt;/a&gt;&lt;/p&gt;
+&lt;section class&#x3D;&quot;footnotes&quot;&gt;
+&lt;ol class&#x3D;&quot;footnotes-list&quot;&gt;
+&lt;li id&#x3D;&quot;fn-not_a_method&quot;&gt;
+&lt;p&gt;it has deliberately been chosen not to be a method to avoid name collisions with the &lt;code&gt;DerefMut&lt;/code&gt;-enabled method resolution on the inner type. &lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/#fr-not_a_method-1&quot;&gt;↩&lt;/a&gt;&lt;/p&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;/section&gt;
+</content>
+
+        <author>
+            <name>The Rust Release Team</name>
+        </author>
+    </entry>
+    <entry>
+        <title>Google Summer of Code 2026 results</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/" type="text/html" title="Google Summer of Code 2026 results" />
+        <published>2026-11-11T00:00:00+00:00</published>
+        <updated>2026-11-11T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/</id>
+        <content type="html" xml:base="https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/">&lt;p&gt;The Rust Project &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/2026/04/30/gsoc-2026-selected-projects/&quot;&gt;participated&lt;/a&gt; in &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://summerofcode.withgoogle.com&quot;&gt;Google Summer of Code (GSoC)&lt;/a&gt; for the third time this year. This time we had 13 projects, and our dear contributors have been working very hard on them for several months. As usual, the projects had various durations, so while some of them have ended in August, the last one has only finished in November, so we have been waiting until we have all the results before publishing this blog post.&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;We are very happy to announce that all 13 projects were successful and passed their final evaluation!&lt;/strong&gt; We consider it to be a testament to the diligence of our contributors, and the helpfulness of our mentors, that we are able to keep a very high rate&lt;sup class&#x3D;&quot;footnote-reference&quot; id&#x3D;&quot;fr-success-rate-1&quot;&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#fn-success-rate&quot;&gt;[1]&lt;/a&gt;&lt;/sup&gt; of successful GSoC projects several years in a row.&lt;/p&gt;
+&lt;p&gt;At the start of summer, we had a video call with our contributors, so that we could all get to know each other a bit, and learn about their projects. Over the following few months, we continuously communicated with the contributors, provided guidance and answered their questions and reviewed their pull requests. And most importantly, we learned many new things together! It was an overall great experience. We are grateful for all Rust contributions done by our GSoC participants and for the time we spent working together, and we hope that we will continue seeing at least some of them around in the future.&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;We would like to thank all our Rust GSoC 2026 contributors. You did a great job!&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;Even though this year we had fewer projects than in 2025, mostly due to limited mentoring capacity, Google Summer of Code 2026 was again a success for the Rust Project. We think that GSoC is a great way of introducing new contributors to our community, and we are looking forward to participating in GSoC (and other mentorship programs, such as &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/2026/05/04/outreachy-2026-may/&quot;&gt;Outreachy&lt;/a&gt;) again in the near future. If you are interested in becoming a (GSoC) contributor, check out our &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/google-summer-of-code&quot;&gt;GSoC project idea list&lt;/a&gt; and our &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://forge.rust-lang.org/how-to-start-contributing.html&quot;&gt;guide for new contributors&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;Below you can find a brief summary of our GSoC 2026 projects. You can find more information about the original goals of the projects &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/google-summer-of-code/blob/main/gsoc/runs/2026.md&quot;&gt;here&lt;/a&gt;. For easier navigation, here is an index of the project descriptions in alphabetical order:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#a-frontend-for-safe-gpu-offloading-in-rust&quot;&gt;A Frontend for Safe GPU Offloading in Rust&lt;/a&gt; by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/sa4dus&quot;&gt;Marcelo Domínguez&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#adding-webassembly-linking-support-to-wild&quot;&gt;Adding WebAssembly Linking Support to Wild&lt;/a&gt; by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/lapla-cogito&quot;&gt;Kei Akiyama&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#bringing-autodiff-and-offload-into-rust-ci&quot;&gt;Bringing autodiff and offload into Rust CI&lt;/a&gt; by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/sgasho&quot;&gt;Shota Sugano&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#debugger-for-miri&quot;&gt;Debugger for Miri&lt;/a&gt; by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/moabo3li&quot;&gt;Mohamed Ali&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#implementing-impl-and-mut-restrictions&quot;&gt;Implementing impl and mut restrictions&lt;/a&gt; by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/CoCo-Japan-pan&quot;&gt;Ryosuke Yamano&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#improving-ergonomics-and-safety-of-serialport-rs&quot;&gt;Improving Ergonomics and Safety of serialport-rs&lt;/a&gt; by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/NONnonHere&quot;&gt;Tanmay&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#libc-transition-differing-bit-width-time-and-offset-variants-and-deprecate-bug-prone-constants&quot;&gt;libc: transition differing bit-width time and offset variants and deprecate bug-prone constants&lt;/a&gt; by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/dybucc&quot;&gt;Adam Martinez&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#link-linux-kernel-and-its-modules-with-wild&quot;&gt;Link Linux kernel and its Modules with Wild&lt;/a&gt; by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/vishruth-thimmaiah&quot;&gt;Vishruth Thimmaiah&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#migrating-rust-analyzer-assists-to-syntaxeditor&quot;&gt;Migrating rust-analyzer assists to SyntaxEditor&lt;/a&gt; by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/bit-aloo&quot;&gt;bit-aloo&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#port-std-arch-test-suite-to-rust-lang-rust&quot;&gt;Port std::arch test suite to rust-lang/rust&lt;/a&gt; by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/xonx4l&quot;&gt;Sumit Kumar&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#reorganizing-tests-ui-issues&quot;&gt;Reorganizing tests/ui/issues&lt;/a&gt; by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/zedddie&quot;&gt;zedddie&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#utilize-debugger-apis-to-improve-debug-info-test-accuracy-and-error-reporting&quot;&gt;Utilize debugger APIs to improve debug info test accuracy and error reporting&lt;/a&gt; by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/Walnut356&quot;&gt;Anthony Bolden&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#xdg-path-support-for-rustup&quot;&gt;XDG path support for rustup&lt;/a&gt; by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/Cloud0310&quot;&gt;Guicheng Liu&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;And now strap in, as there is a ton of great content to read about here!&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;a-frontend-for-safe-gpu-offloading-in-rust&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#a-frontend-for-safe-gpu-offloading-in-rust&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+A Frontend for Safe GPU Offloading in Rust&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Contributor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/sa4dus&quot;&gt;Marcelo Domínguez&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;Mentor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/ZuseZ4&quot;&gt;Manuel Drehwald&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://sa4dus.github.io/posts/gsoc2026-final-report/&quot;&gt;Final report&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Marcelo worked on improving the usability of cross-vendor GPU programs in Rust using the &lt;code&gt;std::offload&lt;/code&gt; module. At the start of the project, the offload prototype was only a proof of concept. It assumed that the offloaded code was bug-free, and it required users to write a lot of boilerplate code. Marcelo resolved both issues over the summer.&lt;/p&gt;
+&lt;p&gt;First, he implemented proper type checking. Marcelo extended the compiler to verify that the arguments passed to any offload call are of the correct type, as expected by the GPU kernel. Kernel launches are thus now safe.&lt;/p&gt;
+&lt;p&gt;After that, he added support for generic kernels. The compiler now collects all generic instantiations launched from the CPU side, and loads that info later when compiling GPU kernels to make sure we instantiate them as needed. Marcelo also added support to select which GPU to use, which is helpful for laptops with both an integrated and a dedicated GPU, as well as for servers with multiple GPUs. He also added two macros that removed the need for any boilerplate when writing and launching GPU kernels.&lt;/p&gt;
+&lt;p&gt;The hardest part of this project by far was dealing with references. Due to Rust semantics, we cannot just map types containing mutable references to GPUs and then process them using multiple threads. Previous Rust GPU projects used raw pointers as a workaround, but we obviously wanted to avoid those. Marcelo managed to implement a sound abstraction so that users can now safely declare how their kernels will access mutable arguments.&lt;/p&gt;
+&lt;p&gt;As a cherry on top, Marcelo also ported the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/llnl/rajaperf&quot;&gt;RajaPerf&lt;/a&gt; performance suite from C++ to Rust and used it to benchmark his pull requests. His safe Rust version matches the performance of the original C++ code, and is now described in a &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://arxiv.org/abs/2608.13759&quot;&gt;GPU offload paper&lt;/a&gt; that he is working on together with his mentor, Manuel. This was Marcelo&#x27;s &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/2025/11/18/gsoc-2025-results/#abi-layout-handling-for-the-automatic-differentiation-feature&quot;&gt;second&lt;/a&gt; Rust GSoC project, and same as last year, we are very happy with the results. Great job!&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;adding-webassembly-linking-support-to-wild&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#adding-webassembly-linking-support-to-wild&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Adding WebAssembly Linking Support to Wild&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Contributor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/lapla-cogito&quot;&gt;Kei Akiyama&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;Mentor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/davidlattimore&quot;&gt;David Lattimore&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://lapla.dev/posts/gsoc_final2&quot;&gt;Final report&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;The goal of this project was simple on paper: teach the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/davidlattimore/wild&quot;&gt;Wild&lt;/a&gt; linker to link WebAssembly (Wasm) programs. However, adding support for a new linker target is of course far from simple. Luckily, Kei already had a lot of experience with Wild, as this was his second &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/2025/11/18/gsoc-2025-results/#improve-wild-linker-test-suites&quot;&gt;GSoC project&lt;/a&gt; working on the Wild linker.&lt;/p&gt;
+&lt;p&gt;And as expected, Kei did a great job! Prior to GSoC 2026, Wild had no Wasm output support. Now, the Wasm support is sufficiently good that Wild can link a range of complex programs to Wasm. For example, it is able to link itself, SQLite, ripgrep, CPython and even the SpiderMonkey JavaScript engine.&lt;/p&gt;
+&lt;p&gt;And the linking performance is excellent! When compared to &lt;code&gt;wasm-ld&lt;/code&gt;, the de-facto standard Wasm linker, which is based on the LLD linker, Wild is 2-15x faster, and uses 2-5x less memory. You can find more benchmarks in his &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://lapla.dev/posts/gsoc_final2#link-performance&quot;&gt;final report&lt;/a&gt;, where he also explains that achieving this performance took quite some work, because Wild&#x27;s ELF linking performance did not immediately translate to being fast when linking Wasm.&lt;/p&gt;
+&lt;p&gt;Even after this GSoC project ended, Kei has continued improving Wild&#x27;s Wasm support, as well as contributing to other parts of Wild. Thank you for bringing fast linking to a new set of use-cases, Kei! You are a valued member of the Wild team.&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;bringing-autodiff-and-offload-into-rust-ci&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#bringing-autodiff-and-offload-into-rust-ci&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Bringing autodiff and offload into Rust CI&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Contributor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/sgasho&quot;&gt;Shota Sugano&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;Mentor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/ZuseZ4&quot;&gt;Manuel Drehwald&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://sgasho.github.io/posts/gsoc-2026-final-report/&quot;&gt;Final report&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;The goal of this project was to build the experimental &lt;code&gt;std::autodiff&lt;/code&gt; module, which implements automatic differentiation of Rust code, and the &lt;code&gt;std::offload&lt;/code&gt; module, which allows offloading Rust code to GPUs, in the CI of the Rust compiler.&lt;/p&gt;
+&lt;p&gt;Shota has already been contributing to this area in the months leading up to this year&#x27;s GSoC, so he had no issues getting started. After valiantly fighting with our CI, he made both modules available in the official &lt;code&gt;nightly&lt;/code&gt; compiler channel. Rust users can thus now simply install them with a single rustup command, rather than having to compile rustc from source! This is a huge benefit for gathering feedback on these features in the wild, as it makes it much easier to experiment with them.&lt;/p&gt;
+&lt;p&gt;Beyond making these projects available via rustup, he also worked on making it simpler to build projects that use &lt;code&gt;std::offload&lt;/code&gt;. The original compilation pipeline was derived from Clang&#x27;s support for GPU offload, so it involved calling clang helper binaries. That is clearly not optimal, so Shota worked on replacing it by directly calling the underlying LLVM APIs from rustc.&lt;/p&gt;
+&lt;p&gt;The last piece of his project was enabling testing in CI for both offload and autodiff, which already helped prevent multiple regressions. Right now, the GPU offload pipeline only tests the CPU setup side, but his work allowed us to talk to GPU hardware vendors, two of which already agreed to provide the Rust Project with GPU hardware so that in the future we can also run those tests on dedicated GPUs.&lt;/p&gt;
+&lt;p&gt;Overall, the project was a success. Shota had to show a lot of patience and endurance when working with various CMake quirks and CI challenges. We would like to extend a special thank you for that!&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;debugger-for-miri&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#debugger-for-miri&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Debugger for Miri&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Contributor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/moabo3li&quot;&gt;Mohamed Ali&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;Mentor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/oli-obk&quot;&gt;Oli Scherer&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://gist.github.com/moabo3li/10b6ca701cb998ab36781e81ac0f100d&quot;&gt;Final report&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;miri is a tool that can detect undefined behavior (UB) in unsafe Rust code. It used to have a prototype of an interactive debugger called &lt;code&gt;priroda&lt;/code&gt;, but it became unmaintained some time ago. The goal of this project was to re-establish &lt;code&gt;priroda&lt;/code&gt;, to make it easier to use miri interactively, debug how and why is UB introduced in Rust programs, and also help rustc developers analyse MIR, one of the intermediate representations of Rust programs.&lt;/p&gt;
+&lt;p&gt;Mohamed successfully reached both main goals of this project. He created a miri interface for the gdb debugger, which allows debugging programs executed by miri. You can set breakpoints, step through individual instructions, analyse MIR local variables and inspect the debugged program&#x27;s state, with miri acting as a &quot;virtual CPU&quot;. So when you encounter your next miri UB report, you can actually debug the program state that caused UB by running &lt;code&gt;priroda&lt;/code&gt;! Mohamed also created a command-line interface for &lt;code&gt;priroda&lt;/code&gt;, which is used to test it in miri&#x27;s CI. This will ensure that it keeps working properly and will not bitrot again.&lt;/p&gt;
+&lt;p&gt;Mohamed also added basic support for the Debugger Adapter Protocol, which allows using &lt;code&gt;priroda&lt;/code&gt; together with IDEs such as Visual Studio Code. Currently, connecting priroda to an IDE is a bit involved, so the next step would be to build a plugin for an IDE that would allow showing all the extra state that miri has, which gdb doesn&#x27;t know how to interpret.&lt;/p&gt;
+&lt;p&gt;Debugging programs executed by miri is very exciting. Thank you for all your work!&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;implementing-impl-and-mut-restrictions&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#implementing-impl-and-mut-restrictions&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Implementing impl and mut restrictions&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Contributor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/CoCo-Japan-pan&quot;&gt;Ryosuke Yamano&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;Mentors: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/jhpratt&quot;&gt;Jacob Pratt&lt;/a&gt;, &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/Urgau&quot;&gt;Urgau&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://gist.github.com/CoCo-Japan-pan/ced54db688080b94ec777bd750e87b34&quot;&gt;Final report&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;The goal of this project was to implement two new language features that were accepted in &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rust-lang.github.io/rfcs/3323-restrictions.html&quot;&gt;RFC 3323&lt;/a&gt;:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;Impl restrictions (&lt;code&gt;impl(crate) trait Foo {}&lt;/code&gt;), which allow restricting in which modules you are able to implement a given trait.&lt;/li&gt;
+&lt;li&gt;Mut restrictions (&lt;code&gt;struct Foo { pub mut(crate) bar: u8 }&lt;/code&gt;), which allow restricting in which modules you are able to mutate a given field.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Ryosuke had to familiarize himself with the compiler&#x27;s codebase and do a lot of implementation work to get both features working. This included implementing parsing of the new syntax, recording its metadata in the compiler&#x27;s Abstract Syntax Tree, implementing resolution of the restricted crate paths, and finally adding checks to enforce both restriction rules. This all amounted to around five thousand lines of Rust code!&lt;/p&gt;
+&lt;p&gt;Once the new features were implemented and available on nightly, Ryosuke wrote a &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/inside-rust/2026/08/10/call-for-testing-impl-and-mut-restrictions/&quot;&gt;Call for Testing&lt;/a&gt; blog post. It had to be very exciting to announce to the world that he implemented two new features from scratch, and people can now play with them on the nightly channel! After the blog post was published, users reported a few issues, which Ryosuke promptly fixed. He also contributed to rustdoc to improve how the impl and mut restrictions are rendered in the generated documentation pages.&lt;/p&gt;
+&lt;p&gt;Now that the features are available on nightly, feedback is being gathered on them, with the plan being to stabilize them in 2027. If you would like to provide feedback on the impl and mut restrictions, you can do so in &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/issues/160614&quot;&gt;this issue&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;The goal of this project was clear, and Ryosuke achieved it completely. Awesome work!&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;improving-ergonomics-and-safety-of-serialport-rs&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#improving-ergonomics-and-safety-of-serialport-rs&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Improving Ergonomics and Safety of serialport-rs&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Contributor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/NONnonHere&quot;&gt;Tanmay&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;Mentor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/sirhcel&quot;&gt;Christian Meusel&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://nonnonhere.github.io/posts/gsoc2026-report/&quot;&gt;Final report&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;The goal of this project, which was done in collaboration with the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rust-embedded.org&quot;&gt;Rust Embedded Working Group&lt;/a&gt;, was to improve the API ergonomics and type safety of the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/serialport/serialport-rs&quot;&gt;serialport-rs&lt;/a&gt; crate.&lt;/p&gt;
+&lt;p&gt;The serialport project is a bit different from some other projects which participated in this year&#x27;s Google Summer of Code. It is more on the side of &quot;facility management&quot; than rocket science. Its challenges are taming finicky operating system APIs and making good abstractions, rather than full-blown software engineering.&lt;/p&gt;
+&lt;p&gt;Tanmay led many fruitful discussions about potential design decisions, and did a lot of field research on how other crates that depend on serialport actually use its API, to figure out how to make the upcoming breaking API changes less disruptive and painful for them.&lt;/p&gt;
+&lt;p&gt;Tanmay also worked on sanding off some rough edges of the serialport API, such as replacing Boxed trait objects with enums, and making errors explicit in places where the legacy API used to panic. Some of the work still waits for integration. It is targeting the upcoming serialport 5.0 release.&lt;/p&gt;
+&lt;p&gt;Christian (Tanmay&#x27;s mentor) found working alongside Tanmay very motivational, and he was able to catch up with a lot of other unrelated work in order to integrate Tanmay&#x27;s changes. He noted that working with Tanmay was fun and productive, and that it was pure joy to see him grow from his first contribution in the bonding phase to seasoned contributions. Thank you, Tanmay!&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;This was my first Google Summer of Code as well. It was challenging, motivating, fun and definitely worth it. I would show up again.&lt;/p&gt;
+&lt;p&gt;Christian Meusel&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;h3 id&#x3D;&quot;libc-transition-differing-bit-width-time-and-offset-variants-and-deprecate-bug-prone-constants&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#libc-transition-differing-bit-width-time-and-offset-variants-and-deprecate-bug-prone-constants&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+libc: transition differing bit-width time and offset variants and deprecate bug-prone constants&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Contributor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/dybucc&quot;&gt;Adam Martinez&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;Mentor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/tgross35&quot;&gt;Trevor Gross&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://dybucc.github.io/gsoc-2026-report/&quot;&gt;Final report&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/libc&quot;&gt;&lt;code&gt;libc&lt;/code&gt;&lt;/a&gt; is a foundational crate that is used by thousands of other crates across the Rust ecosystem. For the past several years, its maintainers have been attempting to publish a stable 1.0 release of the crate. Because this crate has to support interoperating with C on many compilation targets with weird quirks, this requires an enormous amount of work. We already had a GSoC project for moving &lt;code&gt;libc&lt;/code&gt; towards 1.0 &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/2025/11/18/gsoc-2025-results/#modernising-the-libc-crate&quot;&gt;last year&lt;/a&gt;, and the goal of Adam&#x27;s project was to make more progress in that direction.&lt;/p&gt;
+&lt;p&gt;And we can happily say that progress was indeed made! The original goal of Adam&#x27;s project was to deprecate a number of constants that were difficult to maintain and cleanup inconsistencies in handling 32-bit/64-bit variants of file and time handling functions&lt;sup class&#x3D;&quot;footnote-reference&quot; id&#x3D;&quot;fr-2038-1&quot;&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#fn-2038&quot;&gt;[2]&lt;/a&gt;&lt;/sup&gt;. Adam was able to resolve that in a few weeks, and then he moved on to resolve a number of various issues blocking the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/libc/issues/3248&quot;&gt;1.0 milestone&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;Saying that Adam was productive would be… an understatement. We could follow his work in real-time, because he was posting &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://dybucc.github.io/gsoc-2026-report/daily-reports/&quot;&gt;daily GSoC reports&lt;/a&gt; for &lt;em&gt;116 days (!) in a row&lt;/em&gt;. The diligence and consistency with which he tackled so many complicated issues was an inspiration to us. In fact, sometimes the &lt;code&gt;libc&lt;/code&gt; reviewers were not able to keep up!&lt;/p&gt;
+&lt;p&gt;You can find all Adam&#x27;s &lt;code&gt;libc&lt;/code&gt; pull requests &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/libc/pulls?q&#x3D;is%3Apr+author%3Adybucc&quot;&gt;here&lt;/a&gt;. You might notice that many of them have lots of comments, and even more discussions happened in GitHub issues and on Zulip. In addition to implementing the necessary code, making changes that affect interesting C platforms and architectures also required him to do a ton of research, and a lot of considerations of edge cases and possible backwards compatibility breakages. His work also took him on a whirlwind tour of diverse platforms; Adam&#x27;s contributions spanned FreeBSD, NetBSD, Android, Hurd, NuttX, AIX, VxWorks, Fuchsia, L4Re and more.&lt;/p&gt;
+&lt;p&gt;Even though more work will still be required to get &lt;code&gt;libc&lt;/code&gt; to 1.0, Adam&#x27;s contributions made a significant dent in this effort. Thank you very much for all your work!&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;link-linux-kernel-and-its-modules-with-wild&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#link-linux-kernel-and-its-modules-with-wild&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Link Linux kernel and its Modules with Wild&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Contributor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/vishruth-thimmaiah&quot;&gt;Vishruth Thimmaiah&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;Mentor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/davidlattimore&quot;&gt;David Lattimore&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://vishthimmaiah.dev/blog/gsoc-26/&quot;&gt;Final report&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Linker scripts are arcane commands that can be used to instruct a linker to construct the final binary in a custom way. The &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/davidlattimore/wild&quot;&gt;Wild&lt;/a&gt; linker used to implement only basic linker script functionality, which Vishruth greatly expanded during his GSoC project.&lt;/p&gt;
+&lt;p&gt;Thanks to that, Wild can now successfully link Linux kernel modules, and it&#x27;s even close to being able to link the Linux kernel itself! Vishruth&#x27;s work involved greatly expanding expression evaluation support, location counters, program headers, etc. In addition to adding support for many missing bits of linker script support, Vishruth implemented support for partial linking (-r) as this is needed in order to link Linux kernel modules. You can find all the linker script features that he implemented &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/wild-linker/wild/blob/main/LINKER_SCRIPT_SUPPORT.md&quot;&gt;here&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;Adding all those peculiar features to Wild required performing many cross-cutting changes to its codebase, which Vishruth managed to do really well. And it was not at the cost of performance! Wild now manages to link Linux kernel modules such as &lt;code&gt;btrfs&lt;/code&gt; or &lt;code&gt;amdgpu&lt;/code&gt; 2-4x faster than the BFD (GNU ld) or LLD linkers&lt;sup class&#x3D;&quot;footnote-reference&quot; id&#x3D;&quot;fr-mold-1&quot;&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#fn-mold&quot;&gt;[3]&lt;/a&gt;&lt;/sup&gt;. You can find more benchmarks in his &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://vishthimmaiah.dev/blog/gsoc-26#benchmarks&quot;&gt;final report&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;Vishruth has continued to contribute to Wild even after his GSoC project ended and has become a valued contributor to the project. Thank you very much for making Wild better, Vishruth!&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;migrating-rust-analyzer-assists-to-syntaxeditor&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#migrating-rust-analyzer-assists-to-syntaxeditor&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Migrating rust-analyzer assists to SyntaxEditor&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Contributor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/bit-aloo&quot;&gt;bit-aloo&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;Mentors: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/ChayimFriedman2&quot;&gt;Chayim Refael Friedman&lt;/a&gt;, &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/Veykril&quot;&gt;Lukas Wirth&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://gist.github.com/bit-aloo/b960133f349ab8a63de63bfbc35d3b8e&quot;&gt;Final report&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;rust-analyzer uses &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-analyzer/rowan&quot;&gt;rowan&lt;/a&gt; for its syntax trees, a library for Concrete Syntax Trees. &lt;code&gt;rowan&lt;/code&gt; has served us well over the years, but it has some downsides that cause major performance problems and also smaller convenience issues. In particular, memory fragmentation causes rust-analyzer to consume much more memory than it actually needs (in the order of redundant gigabytes).&lt;/p&gt;
+&lt;p&gt;We wanted to rewrite &lt;code&gt;rowan&lt;/code&gt; to change that. The problem was that many parts in rust-analyzer touch syntax trees, and in particular assists (code actions) of which we have a lot. They also use mutable tree editing, a feature of &lt;code&gt;rowan&lt;/code&gt; that can be convenient but was a major obstacle in rewriting it to be more efficient.&lt;/p&gt;
+&lt;p&gt;During his project, bit-aloo first migrated all rust-analyzer code from mutable tree editing to &lt;code&gt;SyntaxEditor&lt;/code&gt;, a new abstraction that was created specifically to avoid mutation. After that, he removed mutable editing from &lt;code&gt;rowan&lt;/code&gt; altogether.&lt;/p&gt;
+&lt;p&gt;The migration process is incremental and &lt;code&gt;rowan&lt;/code&gt; is still inefficient in various aspects. However, we believe that the parts which required changes to large amounts of code are behind us, and we can complete the migration with more focused changes. bit-aloo is continuing to work on that even after his GSoC project ended. And he was also accepted as a member of the rust-analyzer team, so congratulations! We would like to thank him for his work, and hope to continue working with him to improve rust-analyzer for everyone.&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;port-std-arch-test-suite-to-rust-lang-rust&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#port-std-arch-test-suite-to-rust-lang-rust&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Port std::arch test suite to rust-lang/rust&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Contributor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/xonx4l&quot;&gt;Sumit Kumar&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;Mentors: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/Kobzol&quot;&gt;Jakub Beránek&lt;/a&gt;, &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/folkertdev&quot;&gt;Folkert de Vries&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://hackmd.io/@7qtUS4O9Qqadcel1SvxXiQ/BySYQX7vMe&quot;&gt;Final report&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;The &lt;code&gt;std::arch&lt;/code&gt; module of the Rust standard library contains various intrinsic functions that provide architecture and vendor-specific functionality. Their implementation lives in the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/stdarch&quot;&gt;stdarch&lt;/a&gt; repository, which is included as a &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/inside-rust/2026/06/04/how-josh-helps-rust-manage-code-across-multiple-repositories/&quot;&gt;Josh&lt;/a&gt; subtree in the main compiler repo (&lt;code&gt;rust-lang/rust&lt;/code&gt;).&lt;/p&gt;
+&lt;p&gt;When someone changes the intrinsics in the main repo, breakages can silently creep in, because the main repo does not execute all the &lt;code&gt;stdarch&lt;/code&gt; tests in its CI. That can cause friction when we synchronize the changes between the two repositories. Ideally, we would run all of &lt;code&gt;stdarch&lt;/code&gt;&#x27;s tests in the main repo to detect any issues as soon as possible.&lt;/p&gt;
+&lt;p&gt;And that is where Sumit came in! Over the course of his GSoC project, he examined the (very!) complex ways the intrinsics are tested in &lt;code&gt;stdarch&lt;/code&gt;, and started porting them over to the main repo. But this was not a matter of copying over a few lines of YAML. The compiler repo uses its own build system (called &lt;code&gt;bootstrap&lt;/code&gt;) and a CI workflow structure that is quite different from the &lt;code&gt;stdarch&lt;/code&gt; repository. Sumit thus had to first understand what is each test suite doing, reimplement it as a part of bootstrap and finally integrate it into the compiler&#x27;s CI workflows.&lt;/p&gt;
+&lt;p&gt;We run ~90 CI jobs across several hardware architectures, operating systems and &lt;em&gt;OS versions&lt;/em&gt;. Getting all that to work while testing &lt;em&gt;vendor-specific&lt;/em&gt; intrinsics required a lot of diligent work… and a lot of patience. It took &lt;em&gt;five months&lt;/em&gt; for &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/pull/156674&quot;&gt;one&lt;/a&gt; of the test suites to finally succeed on the main repo&#x27;s CI, and it required Sumit to completely refactor how the suite worked, for it to be more compatible with bootstrap. As another example, a &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/pull/156356&quot;&gt;different&lt;/a&gt; test suite that Sumit also got to work required running the tests in an Intel CPU emulator on CI.&lt;/p&gt;
+&lt;p&gt;Sumit ported most of the &lt;code&gt;stdarch&lt;/code&gt; test suites to &lt;code&gt;bootstrap&lt;/code&gt;, including intrinsics verification against reference &lt;em&gt;C&lt;/em&gt; implementations, checks for automatically generated source code being up-to-date, and various unit tests for individual intrinsics and CPU feature detection logic. There is one &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/pull/160850&quot;&gt;remaining&lt;/a&gt; test suite to port, but the ported tests are already helping us find issues, which is great.&lt;/p&gt;
+&lt;p&gt;You can check Sumit&#x27;s &lt;code&gt;rust-lang&lt;/code&gt; PRs &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/search?q&#x3D;author%3Axonx4l+org%3Arust-lang&amp;amp;type&#x3D;pullrequests&quot;&gt;here&lt;/a&gt;; notice that he was also contributing to other parts of Rust in the meantime! Sumit&#x27;s work will help us make LLVM upgrades and land intrinsics changes more easily. Thank you, Sumit!&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;reorganizing-tests-ui-issues&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#reorganizing-tests-ui-issues&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Reorganizing tests/ui/issues&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Contributor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/zedddie&quot;&gt;zedddie&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;Mentors: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/Teapot4195&quot;&gt;Teapot&lt;/a&gt;, &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/Kivooeo&quot;&gt;Kivooeo&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://gist.github.com/zedddie/7170d2280bc9e19da84cd7eb4e3b32e0&quot;&gt;Final report&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;The goal of this project was to get rid of a very scary place in the Rust compiler&#x27;s test suite: a directory called &lt;code&gt;tests/ui/issues&lt;/code&gt;. It contained thousands of test files based on historical Rust issues, dating back all the way to 2012. The problem with those tests was that they were named only with an issue number (e.g. &lt;code&gt;issue-37291&lt;/code&gt;). When such a test would break, it was quite difficult to figure out what was it even supposed to test, because there was little context attached to it.&lt;/p&gt;
+&lt;p&gt;Even though we already had a GSoC project to tackle this problem &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/2025/11/18/gsoc-2025-results/#mapping-the-maze-of-rust-s-ui-test-suite-with-established-continuous-integration-practices&quot;&gt;last year&lt;/a&gt;, due to the sheer amount of uncategorized tests, there were still over four hundred tests left in this directory by the time zedddie started working on this project.&lt;/p&gt;
+&lt;p&gt;For each test in this directory, zedddie had to first understand what was the test doing and dig through its original GitHub issue and any other related issues and pull requests. Then they had to figure out what would be the best location to move the test under, search for any possible duplicates, come up with a descriptive name for the test (that tends to be very difficult!), and finally add a short description to the test that explains the context of why the test was added in the first place. Rinse and repeat, for hundreds of tests.&lt;/p&gt;
+&lt;p&gt;zedddie rolled up their sleeves, and categorized over 300 tests in 30 pull requests. Together with other contributors helping out over this summer, zedddie was finally able to remove the last batch of &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/pull/160176&quot;&gt;uncategorized tests&lt;/a&gt; at the start of August. As zedddie said in their &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://gist.github.com/zedddie/7170d2280bc9e19da84cd7eb4e3b32e0&quot;&gt;final report&lt;/a&gt;: &quot;What is left to do: nothing, tests/ui/issues is gone&quot;.&lt;/p&gt;
+&lt;p&gt;While this work might sound a bit bland, its positive effect on the maintainability of our test suite, and improving the lives of Rust compiler contributors, is considerable. It is also apparently a great way to learn about cool niche edge cases of Rust that most Rust developers might not know about! After migrating the remaining uncategorized UI tests, zedddie continued contributing to the next trait solver and const generics. Thank you very much for helping us finally get rid of &lt;code&gt;tests/ui/issues&lt;/code&gt;, zedddie!&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;utilize-debugger-apis-to-improve-debug-info-test-accuracy-and-error-reporting&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#utilize-debugger-apis-to-improve-debug-info-test-accuracy-and-error-reporting&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Utilize debugger APIs to improve debug info test accuracy and error reporting&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Contributor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/Walnut356&quot;&gt;Anthony Bolden&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;Mentors: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/Kobzol&quot;&gt;Jakub Beránek&lt;/a&gt;, &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/jieyouxu&quot;&gt;Jieyou Xu&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://walnut356.github.io/posts/gsoc-2026-final-report/&quot;&gt;Final report&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;The Rust debugging experience leaves a &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/2026/09/07/rust-debugging-survey-2026-results/&quot;&gt;lot to be desired&lt;/a&gt;. One reason why we struggled to improve it is that many of our debuginfo test suites did not even run in CI for the past few years, as they were difficult to maintain. When something changed in the type visualizers, the implementation details of a standard library type or in debugger internals, someone had to go through tens of tests and manually update them. This was not sustainable, so the test suite rotted.&lt;/p&gt;
+&lt;p&gt;Luckily for us, Anthony took that affront personally. Even before his GSoC project, he spent considerable effort on improving the quality of debug visualizers of various Rust standard library types, and gained an impressive amount of knowledge about debuggers.&lt;/p&gt;
+&lt;p&gt;During his GSoC project, he completely overhauled how our debuginfo test infrastructure works, both for &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/pull/158298&quot;&gt;LLDB&lt;/a&gt; and &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/pull/160377&quot;&gt;GDB&lt;/a&gt;. Thanks to his improvements, we can now easily &quot;rebless&quot; the reference output when something changes, which makes it much easier to keep our test suite up-to-date. The new tests also record much more information about the internal state of the debugger recorded during the test, which helps with diagnosing issues that cause type visualizers to stop working.&lt;/p&gt;
+&lt;p&gt;In addition to redesigning the test suite, Anthony also actually managed to re-enable the LLDB tests on both Windows and Linux in our CI again (after several years of being skipped there!). This will allow us to avoid debuginfo regressions and make it easier to improve the Rust debugging experience. Oh, and it goes without saying that while doing all that, he also made numerous improvements to Rust type visualizers. You can find his PRs &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/pulls?q&#x3D;is%3Apr+state%3Amerged+author%3Awalnut356&quot;&gt;here&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;Anthony&#x27;s amazing contributions and his deep expertise in debuggers led to him being invited to the Rust &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rust-lang.org/governance/teams/compiler/#team-compiler&quot;&gt;Compiler team&lt;/a&gt;, which was much deserved. What else can we add, other than: thank you for your awesome work!&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;xdg-path-support-for-rustup&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#xdg-path-support-for-rustup&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+XDG path support for rustup&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;Contributor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/Cloud0310&quot;&gt;Guicheng Liu&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;Mentor: &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rami3l&quot;&gt;rami3l&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://cloud0310.github.io/posts/2026-GSoC-project-report.html&quot;&gt;Final report&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;The support for platform-specific directories (platformdirs) has been a long-standing feature request for rustup, to have more fine-grained filesystem directory choices. This project investigated how that issue could be resolved.&lt;/p&gt;
+&lt;p&gt;The real complexity of this feature request lies within a decade worth of different assumptions that previous iterations of rustup and cargo have made: it turns out that quite a lot of them are no longer true if we were to implement platformdirs support truly faithfully.&lt;/p&gt;
+&lt;p&gt;Guicheng first worked on cleaning up the interactions between &lt;code&gt;rustup self uninstall&lt;/code&gt; and &lt;code&gt;$CARGO_HOME/bin&lt;/code&gt; as a warmup. This issue itself is a very good demonstration of all that compatibility baggage: somehow &lt;code&gt;$CARGO_HOME/bin&lt;/code&gt; has become the default binary directory for all things Rust, so rustup ended up installing itself and all its proxies into it. As a result, it has been super annoying to many that everything in &lt;code&gt;$CARGO_HOME&lt;/code&gt; is gone with &lt;code&gt;rustup self uninstall&lt;/code&gt;.&lt;/p&gt;
+&lt;p&gt;After that, he started the actual implementation of platformdirs support in rustup. This was no easy task! Not because the code itself was hard to write, but because it takes a lot of effort to figure out what should be the desired behavior in the first place. Also, in order to determine the appropriate platformdirs semantics, some prior research is often required to see how things became what they are today, so the decoupling of different concerns could proceed, and migration paths could be designed accordingly. It was in this sense that this is different from a typical GSoC project, and luckily thanks to the effort he has put into this project, we have not only come up with the final patch, but also discovered and fixed some tiny preexisting issues with this long-untouched aspect of the rustup codebase along the way.&lt;/p&gt;
+&lt;p&gt;Thank you for digging into this complex topic, Guicheng!&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;conclusion&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#conclusion&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Conclusion&lt;/h2&gt;
+&lt;p&gt;We would like to thank all contributors who have participated in Google Summer of Code 2026 with us! Your contributions helped make Rust better, and introduced you as new members of our community, which is a reason to celebrate. We are looking forward to participating in GSoC again next year!&lt;/p&gt;
+&lt;p&gt;We would also like to thank Google for organizing the Google Summer of Code program and for allowing us to host a large number of projects every year. And last, but not least, we would like to thank all the Rust mentors who were tirelessly helping our contributors to complete their projects. Without you, Rust GSoC would not be possible.&lt;/p&gt;
+&lt;section class&#x3D;&quot;footnotes&quot;&gt;
+&lt;ol class&#x3D;&quot;footnotes-list&quot;&gt;
+&lt;li id&#x3D;&quot;fn-success-rate&quot;&gt;
+&lt;p&gt;97.5% over a three-year period, if you are wondering (40 out of 41 projects were successful so far). &lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#fr-success-rate-1&quot;&gt;↩&lt;/a&gt;&lt;/p&gt;
+&lt;/li&gt;
+&lt;li id&#x3D;&quot;fn-2038&quot;&gt;
+&lt;p&gt;If you were wondering, then yes, this is actually related to the famous &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://en.wikipedia.org/wiki/Year_2038_problem&quot;&gt;2038 problem&lt;/a&gt; :) &lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#fr-2038-1&quot;&gt;↩&lt;/a&gt;&lt;/p&gt;
+&lt;/li&gt;
+&lt;li id&#x3D;&quot;fn-mold&quot;&gt;
+&lt;p&gt;In case you were wondering, the &lt;code&gt;mold&lt;/code&gt; linker does not support linker scripts required to link Linux kernel modules at the moment, so Vishruth did not compare the performance of Wild against &lt;code&gt;mold&lt;/code&gt; here. &lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/11/11/gsoc-2026-results/#fr-mold-1&quot;&gt;↩&lt;/a&gt;&lt;/p&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;/section&gt;
+</content>
+
+        <author>
+            <name>Jakub Beránek</name>
+        </author>
+    </entry>
+    <entry>
+        <title>Announcing rustup 1.29.3</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/11/03/Rustup-1.29.3/" type="text/html" title="Announcing rustup 1.29.3" />
+        <published>2026-11-03T00:00:00+00:00</published>
+        <updated>2026-11-03T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/11/03/Rustup-1.29.3/</id>
+        <content type="html" xml:base="https://blog.rust-lang.org/2026/11/03/Rustup-1.29.3/">&lt;p&gt;The rustup team has published a new point release of rustup, 1.29.3.&lt;/p&gt;
+&lt;p&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rustup.rs&quot;&gt;Rustup&lt;/a&gt; is the recommended tool to install &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://www.rust-lang.org&quot;&gt;Rust&lt;/a&gt;, a
+programming language that empowers everyone to build reliable and efficient
+software.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;what-s-new-in-rustup-1-29-3&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#what-s-new-in-rustup-1-29-3&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+What&#x27;s new in rustup 1.29.3&lt;/h2&gt;
+&lt;p&gt;This new patch release has fixed some minor regressions over the previous one:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;Fixed &quot;Illegal instruction&quot; error on certain x86_64 CPUs without SSE4.1.
+&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rustup/pull/5162&quot;&gt;pr#5162&lt;/a&gt;&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;Fixed &quot;&lt;code&gt;lock()&lt;/code&gt; not supported&quot; error on Solaris. &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rustup/pull/5167&quot;&gt;pr#5167&lt;/a&gt;&lt;/p&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Further details are available in the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rustup/blob/stable/CHANGELOG.md&quot;&gt;changelog&lt;/a&gt;!&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;how-to-update&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#how-to-update&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+How to update&lt;/h2&gt;
+&lt;p&gt;If you have a previous version of rustup installed, getting the new one is as easy as stopping
+any programs which may be using rustup (e.g. closing your IDE) and running:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;plain&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;$ rustup self update&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;Rustup will also automatically update itself at the end of a normal toolchain update:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;plain&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;$ rustup update&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;For this particular release, if you have encountered any issues during
+self-update, you may try to update rustup manually by following the steps below:&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rust-lang.github.io/rustup/installation/other.html#manual-installation&quot;&gt;Download&lt;/a&gt; the corresponding &lt;code&gt;rustup-init&lt;/code&gt; binary for
+your platform.&lt;/li&gt;
+&lt;li&gt;Make double sure that no other &lt;code&gt;rustup&lt;/code&gt; processes are running.&lt;/li&gt;
+&lt;li&gt;Replace your existing &lt;code&gt;rustup&lt;/code&gt; binary with the downloaded &lt;code&gt;rustup-init&lt;/code&gt;
+renamed to &lt;code&gt;rustup&lt;/code&gt;.
+&lt;ul&gt;
+&lt;li&gt;As a reminder, this binary is often located at &lt;code&gt;$HOME/.cargo/bin/rustup&lt;/code&gt;, or
+&lt;code&gt;$CARGO_HOME/bin/rustup&lt;/code&gt; if you have overridden the &lt;code&gt;$CARGO_HOME&lt;/code&gt; environment
+variable.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;If you don&#x27;t have it already, you can &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rustup.rs&quot;&gt;get rustup&lt;/a&gt; from the appropriate page on our website.&lt;/p&gt;
+&lt;p&gt;Rustup&#x27;s documentation is also available in &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rust-lang.github.io/rustup/&quot;&gt;the rustup book&lt;/a&gt;.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;caveats&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#caveats&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Caveats&lt;/h2&gt;
+&lt;p&gt;Rustup releases can come with problems not caused by rustup itself but just due to having a new release.&lt;/p&gt;
+&lt;p&gt;In particular, anti-malware scanners might block rustup or stop it from creating or copying
+files, especially when installing &lt;code&gt;rust-docs&lt;/code&gt; which contains many small files.&lt;/p&gt;
+&lt;p&gt;Issues like this should be automatically resolved in a few weeks when the anti-malware scanners are updated
+to be aware of the new rustup release.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;thanks&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#thanks&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Thanks&lt;/h2&gt;
+&lt;p&gt;Thanks again to all the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rustup/blob/stable/CHANGELOG.md#detailed-changes&quot;&gt;contributors&lt;/a&gt; who made this rustup release possible!&lt;/p&gt;
+</content>
+
+        <author>
+            <name>The Rustup Team</name>
+        </author>
+    </entry>
+    <entry>
+        <title>How to fund Rust contributors</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/10/26/how-to-fund-rust-contributors/" type="text/html" title="How to fund Rust contributors" />
+        <published>2026-10-26T00:00:00+00:00</published>
+        <updated>2026-10-26T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/10/26/how-to-fund-rust-contributors/</id>
+        <content type="html" xml:base="https://blog.rust-lang.org/2026/10/26/how-to-fund-rust-contributors/">&lt;blockquote&gt;
+&lt;p&gt;TLDR:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;To fund general maintenance, donate to the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/sponsors/rustfoundation&quot;&gt;Rust Foundation Maintainers Fund&lt;/a&gt; or sponsor the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rustnl.org/maintainers/&quot;&gt;RustNL Maintainers Team&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;To fund specific features and improvements, sponsor &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://goals.rust-lang.org/2026/funding.html&quot;&gt;fundable Rust Project Goals&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;To fund individual contributors, donate to their &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rust-lang.org/funding/#people&quot;&gt;GitHub Sponsors&lt;/a&gt; accounts&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/blockquote&gt;
+&lt;p&gt;There is always so much to do in the Rust Project! New features to implement, bugs to fix, performance optimizations to make, issues to triage… It takes a lot of work to keep our high bar of quality while also shipping new features and improvements. And the workload keeps increasing with the continuous growth of Rust adoption.&lt;/p&gt;
+&lt;p&gt;As is unfortunately common in open source projects, a large fraction of that work is currently done by volunteers. That causes various issues, such as people burning out or complex features taking many years to ship.&lt;/p&gt;
+&lt;p&gt;Unsurprisingly, one of the best ways to help improve that is to get more people who work on Rust funded! This year, several funding initiatives started ramping up, and we already experience many positive effects. They helped us improve the maintenance status of critical Rust projects and make significant progress on several long-awaited features, such as allocators, the never type, the next trait solver or the Polonius borrow checker. However, only a fraction of people working on Rust are currently funded for their work.&lt;/p&gt;
+&lt;p&gt;We know that there are Rust users, both individuals and companies, who would like to help improve Rust by funding it, but it might not always be obvious &lt;em&gt;how exactly&lt;/em&gt; to do that. This post thus provides suggestions on how you can support the development of Rust in three ways.&lt;/p&gt;
+&lt;p&gt;If you&#x27;re unsure which option fits, or would like to discuss funding on behalf of your company, please contact the &lt;a href&#x3D;&quot;mailto:funding@rust-lang.org&quot;&gt;Funding team&lt;/a&gt;.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;fund-general-maintenance&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#fund-general-maintenance&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Fund general maintenance&lt;/h2&gt;
+&lt;p&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://blog.rust-lang.org/inside-rust/2026/01/12/what-is-maintenance-anyway/&quot;&gt;Maintenance&lt;/a&gt; is a continuous process required to keep Rust (or any software project for that matter) working. It consists of two main activities. The first is general housekeeping, such as ensuring that Continuous Integration works, dependencies are kept up-to-date and issues, bugs and security incidents are promptly triaged and resolved. The second is performing refactorings and code reviews, which ensures that the codebase will be able to evolve and continuously ship new features, without accruing extensive technical debt.&lt;/p&gt;
+&lt;p&gt;Having quality maintenance is crucial for the long-term health of Rust, yet it is typically very difficult to find funding for it; funders often want to sponsor specific new features, rather than just &quot;keeping the lights on&quot;. However, without sufficient maintenance, it becomes much more difficult, and much slower, to ship new features. Improving the maintenance of Rust thus also helps us ship features and improvements faster, though the effects are sometimes only observable over longer periods of time.&lt;/p&gt;
+&lt;p&gt;Funding maintenance is a great choice if you want to let us decide how best to improve Rust. The Rust &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://www.rust-lang.org/governance/teams/launching-pad#team-funding&quot;&gt;Funding team&lt;/a&gt; continuously looks for Rust teams and projects that require help with their maintenance efforts, and allocates available funds to Rust maintainers who could help improve the situation.&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;To fund Rust maintainers, consider donating to the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/sponsors/rustfoundation&quot;&gt;Rust Foundation Maintainers Fund&lt;/a&gt; or sponsoring the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rustnl.org/maintainers/&quot;&gt;RustNL Maintainers Team&lt;/a&gt;.&lt;/strong&gt;&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;fund-specific-features-and-improvements&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#fund-specific-features-and-improvements&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Fund specific features and improvements&lt;/h2&gt;
+&lt;p&gt;There are always many Rust improvements and new features that are in progress. We track some of those initiatives through &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://goals.rust-lang.org/2026/goals.html&quot;&gt;Rust Project Goals&lt;/a&gt;. Each Goal describes a specific improvement to Rust: what it is, who is going to develop and drive it forward and which Rust teams are willing to help reviewing and maintaining it.&lt;/p&gt;
+&lt;p&gt;Some of those Goals are looking for funding. Either to help their owner dedicate time and focus to push the given feature forward, or to fund maintainers who will perform refactorings necessary to unblock that feature and review its implementation. Often funding is required for both. When a Goal is properly funded, the probability that it will achieve its milestones is much higher, which then translates in the given improvement being shipped sooner to Rust users.&lt;/p&gt;
+&lt;p&gt;Funding Project Goals is a great choice if you want to help push forward specific Rust features or Rust toolchain improvements that will benefit you or your company.&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;To fund contributors working on Project Goals, consider taking a look at &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://goals.rust-lang.org/2026/funding.html&quot;&gt;Goals that need funding&lt;/a&gt; and reaching out to their funding contact.&lt;/strong&gt; If in doubt how to proceed, reach out to the Rust &lt;a href&#x3D;&quot;mailto:funding@rust-lang.org&quot;&gt;Funding team&lt;/a&gt;.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;fund-individual-contributors&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#fund-individual-contributors&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Fund individual contributors&lt;/h2&gt;
+&lt;p&gt;There are &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rust-lang.org/governance/people/&quot;&gt;hundreds&lt;/a&gt; of people in the Rust Project who continuously work on improving Rust. Some of them have personal fundraising profiles (e.g. on GitHub Sponsors), which allows you to support them directly.&lt;/p&gt;
+&lt;p&gt;There might be various reasons for supporting a specific person. Maybe they are maintaining a crate that you love to use, maybe you like reading their blog posts, or maybe you are simply a fan of the work that they do. Whatever the reason, we are sure that they would appreciate your support!&lt;/p&gt;
+&lt;p&gt;Funding individual contributors is a great choice if you want to directly support Rust contributors whose work you appreciate.&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;To fund individual Rust contributors, check out their GitHub profile or personal website to see what options there are for supporting them.&lt;/strong&gt; You can also examine our &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rust-lang.org/funding/#people&quot;&gt;list&lt;/a&gt; of Rust Project members who can be supported through GitHub Sponsors&lt;sup class&#x3D;&quot;footnote-reference&quot; id&#x3D;&quot;fr-non-exhaustive-1&quot;&gt;&lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/10/26/how-to-fund-rust-contributors/#fn-non-exhaustive&quot;&gt;[1]&lt;/a&gt;&lt;/sup&gt;.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;conclusion&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#conclusion&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Conclusion&lt;/h2&gt;
+&lt;p&gt;We hope that this post is useful to anyone who would potentially like to invest funds into making Rust better. You can also find a shortened version of the &quot;how to fund Rust guide&quot; at the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;http://rust-lang.org/funding&quot;&gt;Funding page&lt;/a&gt; of the Rust website, or check out a RustConf 2026 talk by &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://www.youtube.com/watch?v&#x3D;-VLo5g-AfJ8&quot;&gt;Niko Matsakis&lt;/a&gt; about how Project Goals and their funding works.&lt;/p&gt;
+&lt;p&gt;If you are a company looking to fund the development of Rust, consider joining the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rustfoundation.org/rust-commercial-network/&quot;&gt;Rust Commercial Network&lt;/a&gt;. Joining the network is free, and Rust Foundation membership is not required. It can help you find opportunities for funding improvements in specific areas related to Rust usage (e.g. user interfaces, language interop, supply chain security, etc.) and collaborate on funding Rust development with other companies.&lt;/p&gt;
+&lt;p&gt;There are of course other ways of helping Rust other than donating funds. For example, you can check out Project Goals that are &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://goals.rust-lang.org/2026/contributors.html&quot;&gt;looking for contributors&lt;/a&gt; or more generally check our &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://forge.rust-lang.org/how-to-start-contributing.html&quot;&gt;contributor onboarding guide&lt;/a&gt;. Companies can also help by giving employees paid time to contribute upstream, or by hiring Rust contributors to do that work. One possible model is the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rustfoundation.org/media/welcoming-jess-izen-as-engineer-in-residence-at-the-rust-foundation/&quot;&gt;Engineer in Residence&lt;/a&gt; role, that was recently established in the Rust Foundation.&lt;/p&gt;
+&lt;section class&#x3D;&quot;footnotes&quot;&gt;
+&lt;ol class&#x3D;&quot;footnotes-list&quot;&gt;
+&lt;li id&#x3D;&quot;fn-non-exhaustive&quot;&gt;
+&lt;p&gt;Note that this list is not exhaustive; there are some Project members who accept donations through GitHub Sponsors (or another fundraising platform), but did not opt into being listed on this page. &lt;a href&#x3D;&quot;https://blog.rust-lang.org/2026/10/26/how-to-fund-rust-contributors/#fr-non-exhaustive-1&quot;&gt;↩&lt;/a&gt;&lt;/p&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;/section&gt;
+</content>
+
+        <author>
+            <name>Jakub Beránek</name>
+        </author>
+    </entry>
+    <entry>
+        <title>Announcing rustup 1.29.2</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/10/20/Rustup-1.29.2/" type="text/html" title="Announcing rustup 1.29.2" />
+        <published>2026-10-20T00:00:00+00:00</published>
+        <updated>2026-10-20T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/10/20/Rustup-1.29.2/</id>
+        <content type="html" xml:base="https://blog.rust-lang.org/2026/10/20/Rustup-1.29.2/">&lt;p&gt;The rustup team is happy to announce the release of rustup version 1.29.2.&lt;/p&gt;
+&lt;p&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rustup.rs&quot;&gt;Rustup&lt;/a&gt; is the recommended tool to install &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://www.rust-lang.org&quot;&gt;Rust&lt;/a&gt;, a
+programming language that empowers everyone to build reliable and efficient
+software.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;what-s-new-in-rustup-1-29-2&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#what-s-new-in-rustup-1-29-2&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+What&#x27;s new in rustup 1.29.2&lt;/h2&gt;
+&lt;p&gt;This is a small release which only updates the rustls-webpki and
+webpki-root-certs dependencies to address the problematic eMudhra
+intermediate certificates issue described in &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://www.cve.org/CVERecord?id&#x3D;CVE-2026-111943&quot;&gt;CVE-2026-111943&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;See also &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rustsec.org/advisories/RUSTSEC-2026-0382.html&quot;&gt;RUSTSEC-2026-0382&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;Further details are available in the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rustup/blob/stable/CHANGELOG.md&quot;&gt;changelog&lt;/a&gt;!&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;how-to-update&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#how-to-update&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+How to update&lt;/h2&gt;
+&lt;p&gt;If you have a previous version of rustup installed, getting the new one is as easy as stopping
+any programs which may be using rustup (e.g. closing your IDE) and running:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;plain&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;$ rustup self update&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;Rustup will also automatically update itself at the end of a normal toolchain update:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;plain&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;$ rustup update&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;If you don&#x27;t have it already, you can &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rustup.rs&quot;&gt;get rustup&lt;/a&gt; from the appropriate page on our website.&lt;/p&gt;
+&lt;p&gt;Rustup&#x27;s documentation is also available in &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://rust-lang.github.io/rustup/&quot;&gt;the rustup book&lt;/a&gt;.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;caveats&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#caveats&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Caveats&lt;/h2&gt;
+&lt;p&gt;Rustup releases can come with problems not caused by rustup itself but just due to having a new release.&lt;/p&gt;
+&lt;p&gt;In particular, anti-malware scanners might block rustup or stop it from creating or copying
+files, especially when installing &lt;code&gt;rust-docs&lt;/code&gt; which contains many small files.&lt;/p&gt;
+&lt;p&gt;Issues like this should be automatically resolved in a few weeks when the anti-malware scanners are updated
+to be aware of the new rustup release.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;thanks&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#thanks&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Thanks&lt;/h2&gt;
+&lt;p&gt;Thanks again to all the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rustup/blob/stable/CHANGELOG.md#detailed-changes&quot;&gt;contributors&lt;/a&gt; who made this rustup release possible!&lt;/p&gt;
+</content>
+
+        <author>
+            <name>The Rustup Team</name>
+        </author>
+    </entry>
+    <entry>
+        <title>Announcing Rust 1.99.1</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/10/15/Rust-1.99.1/" type="text/html" title="Announcing Rust 1.99.1" />
+        <published>2026-10-15T00:00:00+00:00</published>
+        <updated>2026-10-15T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/10/15/Rust-1.99.1/</id>
+        <content type="html" xml:base="https://blog.rust-lang.org/2026/10/15/Rust-1.99.1/">&lt;p&gt;The Rust team has published a new point release of Rust, 1.99.1. Rust is a programming language that is empowering everyone to build reliable and efficient software.&lt;/p&gt;
+&lt;p&gt;If you have a previous version of Rust installed via rustup, getting Rust 1.99.1 is as easy as:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;plain&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;rustup update stable&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;If you don&#x27;t have it already, you can &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://www.rust-lang.org/install.html&quot;&gt;get &lt;code&gt;rustup&lt;/code&gt;&lt;/a&gt; from the appropriate page on our website.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;what-s-in-1-99-1&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#what-s-in-1-99-1&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+What&#x27;s in 1.99.1&lt;/h2&gt;
+&lt;p&gt;Rust 1.99.1 fixes the following regressions from prior releases:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/issues/163614&quot;&gt;Missing symbol &lt;code&gt;wcslen&lt;/code&gt;&lt;/a&gt;: Some Rust targets were getting link errors for missing &lt;code&gt;wcslen&lt;/code&gt;, and that function is now present in Rust&#x27;s compiler-builtins library as a fallback.&lt;/p&gt;
+&lt;p&gt;The LLVM &lt;code&gt;loop-idiom-wcslen&lt;/code&gt; pass may introduce calls to &lt;code&gt;wcslen&lt;/code&gt; as an optimization, and some Rust targets did not have that function readily available in &lt;code&gt;libc&lt;/code&gt; or elsewhere. The UEFI targets in particular were broken for any project using &lt;code&gt;std&lt;/code&gt;, as some of these calls were introduced in the precompiled standard library, but the issue was also reproducible for similar user code patterns.&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/issues/163911&quot;&gt;Miscompilation of FFI &lt;code&gt;bool&lt;/code&gt; return values on x86_64&lt;/a&gt;: Rust functions returning &lt;code&gt;bool&lt;/code&gt; through FFI could leave bits 1-7 of the return register unspecified, causing callers to observe raw values other than &lt;code&gt;0&lt;/code&gt; or &lt;code&gt;1&lt;/code&gt;. This return type is now marked for zero-extension again, as required by the ABI.&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/issues/163947&quot;&gt;&lt;code&gt;rust-lld&lt;/code&gt; failed to load &lt;code&gt;libLLVM&lt;/code&gt; on macOS&lt;/a&gt;: This linker could fail to run if the compiler was invoked without the &lt;code&gt;rustup&lt;/code&gt; proxy, as there was no direct setting for the appropriate library search path. Now &lt;code&gt;rust-lld&lt;/code&gt; is built with an &lt;code&gt;rpath&lt;/code&gt; entry for the directory containing &lt;code&gt;libLLVM.dylib&lt;/code&gt;.&lt;/p&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;If you&#x27;d like to help us out by testing future releases, you might consider using the beta (&lt;code&gt;rustup default beta&lt;/code&gt;) and nightly (&lt;code&gt;rustup default nightly&lt;/code&gt;) channels locally and in your CI. Please &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/issues/new/choose&quot;&gt;report&lt;/a&gt; any bugs you might come across!&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;contributors-to-1-99-1&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#contributors-to-1-99-1&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Contributors to 1.99.1&lt;/h3&gt;
+&lt;p&gt;Many people came together to create Rust 1.99.1. We couldn&#x27;t have done it without all of you. &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://thanks.rust-lang.org/rust/1.99.1/&quot;&gt;Thanks!&lt;/a&gt;&lt;/p&gt;
+</content>
+
+        <author>
+            <name>The Rust Release Team</name>
+        </author>
+    </entry>
+    <entry>
+        <title>Demoting i686 Windows targets to std-only</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/10/02/demoting-i686-windows-targets-to-std-only/" type="text/html" title="Demoting i686 Windows targets to std-only" />
+        <published>2026-10-02T00:00:00+00:00</published>
+        <updated>2026-10-02T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/10/02/demoting-i686-windows-targets-to-std-only/</id>
+        <content type="html" xml:base="https://blog.rust-lang.org/2026/10/02/demoting-i686-windows-targets-to-std-only/">&lt;p&gt;With Rust 1.100.0, the following changes to 32-bit Windows targets will happen:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;i686-pc-windows-msvc&lt;/code&gt; Tier 1 &lt;em&gt;with&lt;/em&gt; host tools target will be demoted to Tier 1 &lt;em&gt;without&lt;/em&gt; host tools.&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;i686-pc-windows-gnu&lt;/code&gt; Tier 2 &lt;em&gt;with&lt;/em&gt; host tools target will be demoted to Tier 2 &lt;em&gt;without&lt;/em&gt; host tools.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Builds of the standard library will continue to be distributed, but host tools such as the compiler will be no longer available. &lt;code&gt;i686-pc-windows-msvc&lt;/code&gt; as a Tier 1 target still undergoes CI testing.&lt;/p&gt;
+&lt;p&gt;To build 32-bit Windows binaries, cross-compiling from a still-supported host toolchain (such as a 64-bit Windows ones) will be required from now on.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;background&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#background&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Background&lt;/h2&gt;
+&lt;p&gt;Desktop and Server 32-bit only x86 CPUs are no longer sold for over 15 years, and general 32-bit Windows support has ended in October 2025. This means that the development platforms these targets are meant for hardly exist these days, and even if they do exist they typically aren&#x27;t capable enough for development.&lt;/p&gt;
+&lt;p&gt;Even on the modern x86_64 hardware, building i686 Windows toolchains has proven to be problematic. We have encountered compiler binaries crashing when built with the i686 MSVC target, and the GNU C++ toolchain failing with OOMs during LLVM build.&lt;/p&gt;
+&lt;p&gt;Considering all these things, cross-compiling these targets from a better supported one is what we have found to be the best solution forward. As part of that, we stopped producing host tools for these targets. For the time being, the prebuilt standard library is still available, and in case of &lt;code&gt;i686-pc-windows-msvc&lt;/code&gt; still tested on CI.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;what-changes&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#what-changes&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+What Changes?&lt;/h2&gt;
+&lt;p&gt;After Rust 1.100, it will no longer be possible to install toolchains on 32-bit Windows hosts. We recommend cross-compiling from a still-supported host (such as a 64-bit Windows toolchain) instead. Other 32-bit platforms are not impacted by this change.&lt;/p&gt;
+&lt;p&gt;For more details about these demotions, see &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rfcs/blob/51783df9a76c355de7ceebeae101cba47f8ca463/text/3999-std-only-i686-msvc.md&quot;&gt;RFC 3999&lt;/a&gt; for &lt;code&gt;i686-pc-windows-msvc&lt;/code&gt; demotion, and &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/compiler-team/issues/1020&quot;&gt;MCP 1020&lt;/a&gt; for &lt;code&gt;i686-pc-windows-gnu&lt;/code&gt; demotion.&lt;/p&gt;
+</content>
+
+        <author>
+            <name>Mateusz Mikuła, Ralf Jung</name>
+        </author>
+    </entry>
+    <entry>
+        <title>Announcing Rust 1.99.0</title>
+        <link rel="alternate" href="https://blog.rust-lang.org/2026/10/01/Rust-1.99.0/" type="text/html" title="Announcing Rust 1.99.0" />
+        <published>2026-10-01T00:00:00+00:00</published>
+        <updated>2026-10-01T00:00:00+00:00</updated>
+        <id>https://blog.rust-lang.org/2026/10/01/Rust-1.99.0/</id>
+        <content type="html" xml:base="https://blog.rust-lang.org/2026/10/01/Rust-1.99.0/">&lt;p&gt;The Rust team is happy to announce a new version of Rust, 1.99.0. Rust is a programming language empowering everyone to build reliable and efficient software.&lt;/p&gt;
+&lt;p&gt;If you have a previous version of Rust installed via &lt;code&gt;rustup&lt;/code&gt;, you can get 1.99.0 with:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;shellsession&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;$&lt;/span&gt;&lt;span&gt; rustup update stable&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;If you don&#x27;t have it already, you can get &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://www.rust-lang.org/install.html&quot;&gt;&lt;code&gt;rustup&lt;/code&gt;&lt;/a&gt; from the appropriate page on our website, and check out the &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/releases.html#version-1990-2026-10-01&quot;&gt;detailed release notes for 1.99.0&lt;/a&gt;.&lt;/p&gt;
+&lt;p&gt;If you&#x27;d like to help us out by testing future releases, you might consider updating locally to use the beta channel (&lt;code&gt;rustup default beta&lt;/code&gt;) or the nightly channel (&lt;code&gt;rustup default nightly&lt;/code&gt;). Please &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/issues/new/choose&quot;&gt;report&lt;/a&gt; any bugs you might come across!&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;what-s-in-1-99-0-stable&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#what-s-in-1-99-0-stable&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+What&#x27;s in 1.99.0 stable&lt;/h2&gt;
+&lt;h3 id&#x3D;&quot;extern-c-variadics&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#extern-c-variadics&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+extern &quot;C&quot; variadics&lt;/h3&gt;
+&lt;p&gt;Rust 1.99.0 stabilizes defining C-ABI variadic functions with &quot;C&quot; and
+&quot;C-unwind&quot; ABIs. Variadic functions defined this way use a variable argument
+list (&lt;code&gt;...&lt;/code&gt;) and accept an arbitrary number of arguments. Rust could already
+call externally-defined variadic functions (e.g., &lt;code&gt;libc::printf&lt;/code&gt;). With Rust
+1.99, these functions can now be written in Rust itself:&lt;/p&gt;
+&lt;pre class&#x3D;&quot;giallo z-l-code z-d-code&quot; &gt;&lt;code data-lang&#x3D;&quot;rust&quot;&gt;&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt;///&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt; SAFETY: must be called with (at least) 2 i32 arguments.&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;unsafe&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt; extern&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-2 z-d-13&quot;&gt; &amp;quot;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-19 z-d-13&quot;&gt;C&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-2 z-d-13&quot;&gt;&amp;quot;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt; fn&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt; sum&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;mut&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; args&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;:&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt; ...&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt; -&amp;gt;&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt; i32&lt;/span&gt;&lt;span&gt; {&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-13 z-d-7&quot;&gt;    //&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-12 z-d-7&quot;&gt; SAFETY: guaranteed by the caller.&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;    let&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; a&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14&quot;&gt; &#x3D;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt; unsafe&lt;/span&gt;&lt;span&gt; {&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; args&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;.&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt;next_arg&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;::&lt;/span&gt;&lt;span&gt;&amp;lt;&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;i32&lt;/span&gt;&lt;span&gt;&amp;gt;&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span&gt; }&lt;/span&gt;&lt;span&gt;;&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;    let&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; b&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14&quot;&gt; &#x3D;&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt; unsafe&lt;/span&gt;&lt;span&gt; {&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; args&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;.&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt;next_arg&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt;::&lt;/span&gt;&lt;span&gt;&amp;lt;&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt;i32&lt;/span&gt;&lt;span&gt;&amp;gt;&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span&gt; }&lt;/span&gt;&lt;span&gt;;&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt;    a&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt; +&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-9&quot;&gt; b&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;}&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;fn&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt; foo&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-1&quot;&gt; -&amp;gt;&lt;/span&gt;&lt;span class&#x3D;&quot;z-d-2&quot;&gt; i32&lt;/span&gt;&lt;span&gt; {&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span class&#x3D;&quot;z-l-14 z-d-4&quot;&gt;    unsafe&lt;/span&gt;&lt;span&gt; {&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-4 z-d-16&quot;&gt; sum&lt;/span&gt;&lt;span&gt;(&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-16 z-d-10&quot;&gt;0&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-16 z-d-2&quot;&gt;i32&lt;/span&gt;&lt;span&gt;,&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-16 z-d-10&quot;&gt; 2&lt;/span&gt;&lt;span class&#x3D;&quot;z-l-16 z-d-2&quot;&gt;i32&lt;/span&gt;&lt;span&gt;)&lt;/span&gt;&lt;span&gt; }&lt;/span&gt;&lt;/span&gt;
+&lt;span class&#x3D;&quot;giallo-l&quot;&gt;&lt;span&gt;}&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;The type of &lt;code&gt;...&lt;/code&gt; is &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/std/ffi/struct.VaList.html&quot;&gt;&lt;code&gt;VaList&lt;/code&gt;&lt;/a&gt;,
+which is ABI-compatible with the C &lt;code&gt;va_list&lt;/code&gt; type across targets. What types can be read from a &lt;code&gt;VaList&lt;/code&gt; is guarded by the
+&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/std/ffi/trait.VaArgSafe.html&quot;&gt;&lt;code&gt;VaArgSafe&lt;/code&gt;&lt;/a&gt; trait.&lt;/p&gt;
+&lt;p&gt;For more details on c-variadic functions, see the
+&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/reference/items/functions.html#c-variadic-functions&quot;&gt;Reference&lt;/a&gt;.
+This release also stabilizes support for defining naked variadic functions with
+non-&quot;C&quot; ABIs, which must be written via inline assembly.&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;layout-information-from-raw-pointers&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#layout-information-from-raw-pointers&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Layout information from raw pointers&lt;/h3&gt;
+&lt;p&gt;This release settles the safety requirements for retrieving the size and
+alignment on raw pointers to both &lt;code&gt;Sized&lt;/code&gt; (trivially safe, already possible on
+stable) and non-&lt;code&gt;Sized&lt;/code&gt; types.&lt;/p&gt;
+&lt;p&gt;This is done by stabilizing three functions:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/core/alloc/struct.Layout.html#method.for_value_raw&quot;&gt;&lt;code&gt;Layout::for_value_raw&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/core/mem/fn.size_of_val_raw.html&quot;&gt;&lt;code&gt;mem::size_of_val_raw&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/core/mem/fn.align_of_val_raw.html&quot;&gt;&lt;code&gt;mem::align_of_val_raw&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id&#x3D;&quot;recommend-against-round-trip-unleaking-after-box-leak&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#recommend-against-round-trip-unleaking-after-box-leak&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Recommend against round-trip unleaking after &lt;code&gt;Box::leak&lt;/code&gt;&lt;/h3&gt;
+&lt;p&gt;While there are no changes to the language semantics in Rust 1.99, we have
+updated the documentation on &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/std/boxed/struct.Box.html#method.leak&quot;&gt;&lt;code&gt;Box::leak&lt;/code&gt;&lt;/a&gt; to recommend against patterns that
+later deallocate that memory. This was done because such code was found to have
+problematic interactions with current and future potential compiler optimizations,
+and is especially problematic with the upcoming stabilization of custom allocators.
+Instead, &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/std/boxed/struct.Box.html#method.into_non_null&quot;&gt;&lt;code&gt;Box::into_non_null&lt;/code&gt;&lt;/a&gt; or &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/std/boxed/struct.Box.html#method.into_raw&quot;&gt;&lt;code&gt;Box::into_raw&lt;/code&gt;&lt;/a&gt; should be preferred.&lt;/p&gt;
+&lt;p&gt;This guidance also applies to other &lt;code&gt;leak&lt;/code&gt; functions in the standard library.&lt;/p&gt;
+&lt;h3 id&#x3D;&quot;stabilized-apis&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#stabilized-apis&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Stabilized APIs&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/iter/trait.IntoIterator.html#impl-IntoIterator-for-Box%3C%5BT;+N%5D,+A%3E&quot;&gt;&lt;code&gt;IntoIterator&lt;/code&gt; for &lt;code&gt;Box&amp;lt;[T; N]&amp;gt;&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/iter/trait.IntoIterator.html#impl-IntoIterator-for-%26Box%3C%5BT;+N%5D,+A%3E&quot;&gt;&lt;code&gt;IntoIterator&lt;/code&gt; for &lt;code&gt;&amp;amp;Box&amp;lt;[T; N]&amp;gt;&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/iter/trait.IntoIterator.html#impl-IntoIterator-for-%26mut+Box%3C%5BT;+N%5D,+A%3E&quot;&gt;&lt;code&gt;IntoIterator&lt;/code&gt; for &lt;code&gt;&amp;amp;mut Box&amp;lt;[T; N]&amp;gt;&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/collections/struct.VecDeque.html#method.retain_back&quot;&gt;&lt;code&gt;VecDeque::retain_back&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/core/ffi/struct.VaList.html&quot;&gt;&lt;code&gt;core::ffi::VaList&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/boxed/struct.Box.html#method.into_non_null&quot;&gt;&lt;code&gt;Box::into_non_null&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/boxed/struct.Box.html#method.from_non_null&quot;&gt;&lt;code&gt;Box::from_non_null&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/vec/struct.Vec.html#method.into_parts&quot;&gt;&lt;code&gt;Vec::into_parts&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/vec/struct.Vec.html#method.from_parts&quot;&gt;&lt;code&gt;Vec::from_parts&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/core/mem/fn.size_of_val_raw.html&quot;&gt;&lt;code&gt;core::mem::size_of_val_raw&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/core/mem/fn.align_of_val_raw.html&quot;&gt;&lt;code&gt;core::mem::align_of_val_raw&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/core/alloc/struct.Layout.html#method.for_value_raw&quot;&gt;&lt;code&gt;core::alloc::Layout::for_value_raw&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/string/struct.String.html#method.from_utf8_lossy_owned&quot;&gt;&lt;code&gt;String::from_utf8_lossy_owned&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/string/struct.FromUtf8Error.html#method.into_utf8_lossy&quot;&gt;&lt;code&gt;string::FromUtf8Error::into_utf8_lossy&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/iter/struct.StepBy.html#impl-FusedIterator-for-StepBy%3CI%3E&quot;&gt;&lt;code&gt;FusedIterator for StepBy&amp;lt;I&amp;gt;&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/fs/fn.set_times.html&quot;&gt;&lt;code&gt;std::fs::set_times&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;li&gt;&lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/stable/std/fs/fn.set_times_nofollow.html&quot;&gt;&lt;code&gt;std::fs::set_times_nofollow&lt;/code&gt;&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id&#x3D;&quot;other-changes&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#other-changes&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Other changes&lt;/h3&gt;
+&lt;p&gt;Check out everything that changed in &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust/releases/tag/1.99.0&quot;&gt;Rust&lt;/a&gt;, &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://doc.rust-lang.org/nightly/cargo/CHANGELOG.html#cargo-199-2026-10-01&quot;&gt;Cargo&lt;/a&gt;, and &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://github.com/rust-lang/rust-clippy/blob/master/CHANGELOG.md#rust-199&quot;&gt;Clippy&lt;/a&gt;.&lt;/p&gt;
+&lt;h2 id&#x3D;&quot;contributors-to-1-99-0&quot;&gt;&lt;a class&#x3D;&quot;anchor&quot; href&#x3D;&quot;#contributors-to-1-99-0&quot; aria-hidden&#x3D;&quot;true&quot;&gt;&lt;/a&gt;
+Contributors to 1.99.0&lt;/h2&gt;
+&lt;p&gt;Many people came together to create Rust 1.99.0. We couldn&#x27;t have done it without all of you. &lt;a rel&#x3D;&quot;external&quot; href&#x3D;&quot;https://thanks.rust-lang.org/rust/1.99.0/&quot;&gt;Thanks!&lt;/a&gt;&lt;/p&gt;
+</content>
+
+        <author>
+            <name>The Rust Release Team</name>
+        </author>
+    </entry>
+</feed>
