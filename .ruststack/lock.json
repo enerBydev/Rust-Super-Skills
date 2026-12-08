@@ -23,8 +23,8 @@
       "crate_version": null
     },
     "axum-crate": {
-      "fetched_at": "2026-12-08T08:13:25Z",
-      "hash": "b3c18ab11262c5a5e6aecf11062991039ea4445b30c66769f7d3c84b9a73ca67",
+      "fetched_at": "2026-12-08T08:34:01Z",
+      "hash": "8bb3659eb6e12b19672bcd75f8c2fbe3ced43a658fae576640278228024c077d",
       "files": 1,
       "bytes": 194391,
       "crate_version": "0.8.9"
@@ -135,8 +135,8 @@
       "crate_version": null
     },
     "tokio-crate": {
-      "fetched_at": "2026-12-08T08:13:25Z",
-      "hash": "5e78a8ee0cf06b1984d49f215113b8a9f70dbe03020c187fed5ad87652b3906b",
+      "fetched_at": "2026-12-08T08:34:01Z",
+      "hash": "8c01cf90ca9739d3e00330a24688e9f2d2464c0f840b47e244be8cdc61501d31",
       "files": 1,
       "bytes": 456170,
       "crate_version": "1.54.1"
