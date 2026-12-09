@@ -55,6 +55,13 @@ pub enum Command {
         check: bool,
     },
 
+    /// Generate or verify NOTICE.md (third-party licenses).
+    Notice {
+        /// Fail when NOTICE.md is stale instead of writing it.
+        #[arg(long)]
+        check: bool,
+    },
+
     /// Install skills and adapters into an agent layout.
     Install {
         /// Targets: all, opencode, claude, codex, gemini, cursor, copilot.
@@ -158,6 +165,7 @@ impl Command {
             Command::Validate => "validate",
             Command::Fetch { .. } => "fetch",
             Command::Index { .. } => "index",
+            Command::Notice { .. } => "notice",
             Command::Install { .. } => "install",
             Command::Status { .. } => "status",
             Command::Doctor => "doctor",

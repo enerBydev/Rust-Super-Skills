@@ -102,6 +102,7 @@ fn eval_and_index_check_pass_on_the_real_pack() {
     let root = workspace_root();
     assert!(run(&root, &["eval"]).status.success());
     assert!(run(&root, &["index", "--check"]).status.success());
+    assert!(run(&root, &["notice", "--check"]).status.success());
 }
 
 #[test]

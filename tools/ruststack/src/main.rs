@@ -8,6 +8,7 @@ use ruststack::index;
 use ruststack::install::{self, InstallOptions, Target};
 use ruststack::lint;
 use ruststack::metrics::MetricsRecorder;
+use ruststack::notice;
 use ruststack::observability;
 use ruststack::project::Project;
 use ruststack::route;
@@ -105,6 +106,19 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 }
                 Ok(0)
             }
+        }
+        Command::Notice { check } => {
+            let report = if *check {
+                notice::check(project)?
+            } else {
+                notice::write(project)?
+            };
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", notice::render_human(&report));
+            }
+            Ok(if *check && !report.up_to_date { 1 } else { 0 })
         }
         Command::Install {
             target,
