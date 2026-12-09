@@ -79,6 +79,10 @@ pub enum Command {
         /// Also copy the knowledge snapshot next to the adapters.
         #[arg(long)]
         with_references: bool,
+        /// Also install the running `ruststack` binary under
+        /// `.rust-super-skills/bin/` so agents can search/route without PATH.
+        #[arg(long)]
+        with_cli: bool,
     },
 
     /// Show freshness and inventory of the knowledge pack.
