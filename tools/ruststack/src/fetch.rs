@@ -536,25 +536,10 @@ fn fetch_raw_git(
             "--hard".to_string(),
             "FETCH_HEAD".to_string(),
         ])?;
-        if cache.join(".git/info/sparse-checkout").exists() {
-            run_git(&[
-                "-C".to_string(),
-                cache_arg,
-                "sparse-checkout".to_string(),
-                "reapply".to_string(),
-            ])?;
-        } else {
-            // Cache cloned before sparse checkout was introduced.
-            set_sparse_checkout(&cache, include)?;
-        }
+        set_sparse_checkout(&cache, include)?;
     }
 
-    let mut builder = GlobSetBuilder::new();
-    for pattern in include {
-        builder
-            .add(Glob::new(pattern).with_context(|| format!("invalid include glob `{pattern}`"))?);
-    }
-    let globs = builder.build()?;
+    let globs = include_globs(include)?;
 
     let mut matches: Vec<PathBuf> = Vec::new();
     for entry in WalkDir::new(&cache)
@@ -628,15 +613,48 @@ fn set_sparse_checkout(cache: &Path, include: &[String]) -> Result<()> {
     if include.is_empty() {
         return Ok(());
     }
+    let globs = include_globs(include)?;
+    let cache_arg = cache.to_string_lossy().into_owned();
+    let output = Command::new("git")
+        .args(["-C", &cache_arg, "ls-tree", "-r", "--name-only", "HEAD"])
+        .output()
+        .context("failed to list the git tree for sparse checkout")?;
+    if !output.status.success() {
+        bail!(
+            "git ls-tree failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    // Use the exact matching paths instead of the globs: `--no-cone` follows
+    // gitignore rules where `*` does not cross `/`, while globset lets it
+    // match separators. Exact paths are precise, keep nested matches, and are
+    // recomputed on every update (so changing `include` is safe).
+    let paths: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|path| globs.is_match(path))
+        .map(str::to_string)
+        .collect();
+    if paths.is_empty() {
+        return Ok(());
+    }
     let mut args = vec![
         "-C".to_string(),
-        cache.to_string_lossy().into_owned(),
+        cache_arg,
         "sparse-checkout".to_string(),
         "set".to_string(),
         "--no-cone".to_string(),
     ];
-    args.extend(include.iter().cloned());
+    args.extend(paths);
     run_git(&args)
+}
+
+fn include_globs(include: &[String]) -> Result<globset::GlobSet> {
+    let mut builder = GlobSetBuilder::new();
+    for pattern in include {
+        builder
+            .add(Glob::new(pattern).with_context(|| format!("invalid include glob `{pattern}`"))?);
+    }
+    Ok(builder.build()?)
 }
 
 fn fetch_http(
@@ -1149,6 +1167,8 @@ mod tests {
             &[
                 ("src/a.md", "# A"),
                 ("src/b.txt", "B"),
+                ("src/sub/deep.md", "# Deep"),
+                ("src/sub/deep.txt", "nope"),
                 ("notes/c.md", "# C"),
             ],
             "init",
@@ -1183,10 +1203,15 @@ mod tests {
         // not merely skipped when copying to references/.
         assert!(!cache.join("src/b.txt").exists());
         assert!(!cache.join("notes").exists());
+        // globset lets `*` cross `/`, so a nested match must be materialized;
+        // exact sparse paths make gitignore semantics irrelevant.
+        assert!(cache.join("src/sub/deep.md").is_file());
+        assert!(!cache.join("src/sub/deep.txt").exists());
 
         let stored = fixture.project.references_dir().join("core/demo");
         assert!(stored.join("src/a.md").is_file());
         assert!(!stored.join("src/b.txt").exists());
+        assert!(stored.join("src/sub/deep.md").is_file());
     }
 
     #[test]
