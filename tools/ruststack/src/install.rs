@@ -182,6 +182,11 @@ pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallRep
         };
         match existing {
             Some(existing) if existing == bytes => {
+                #[cfg(unix)]
+                if options.check && relative == cli_bin && !is_executable(&path) {
+                    report.conflicts.push(format!("{display} (not executable)"));
+                    continue;
+                }
                 report.unchanged.push(display);
                 continue;
             }
@@ -331,6 +336,19 @@ fn set_executable(path: &Path) -> Result<()> {
 #[cfg(not(unix))]
 fn set_executable(_path: &Path) -> Result<()> {
     Ok(())
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path)
+        .map(|meta| meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_executable(_path: &Path) -> bool {
+    true
 }
 
 fn skills_root(target: Target) -> Option<&'static str> {
@@ -692,6 +710,31 @@ mod tests {
         )
         .unwrap();
         assert!(check.ok(), "{:?}", check.missing);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(&bin).unwrap().permissions();
+            permissions.set_mode(0o644);
+            fs::set_permissions(&bin, permissions).unwrap();
+            let check = install(
+                &fixture.project,
+                &InstallOptions {
+                    check: true,
+                    ..opts.clone()
+                },
+            )
+            .unwrap();
+            assert!(!check.ok());
+            assert!(
+                check
+                    .conflicts
+                    .iter()
+                    .any(|path| path.contains("not executable"))
+            );
+            set_executable(&bin).unwrap();
+        }
+
         fs::remove_file(&bin).unwrap();
         let check = install(
             &fixture.project,
