@@ -115,6 +115,8 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             } else {
                 notice::write(project)?
             };
+            metrics.incr("sources_noticed", report.sources as u64);
+            metrics.incr("notice_stale", u64::from(!report.up_to_date));
             if cli.json {
                 emit_json(&report)?;
             } else {

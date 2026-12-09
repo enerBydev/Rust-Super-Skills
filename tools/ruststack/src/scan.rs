@@ -110,7 +110,7 @@ pub struct ScanMatch {
     pub excerpt: String,
 }
 
-/// A finding excused by a reviewed entry in [`WAIVERS_FILE`].
+/// A finding excused by a reviewed entry in `security/scan-waivers.toml`.
 #[derive(Debug, Serialize)]
 pub struct WaivedMatch {
     #[serde(flatten)]
