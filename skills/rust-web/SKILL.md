@@ -3,7 +3,7 @@ name: rust-web
 description: Production Rust web backends with Axum, Tower, SQLx and Serde: routing, extractors, state, middleware, error mapping, auth, graceful shutdown and testing. Use for HTTP APIs, services and deployment design.
 version: 0.1.0
 domain: web
-triggers: [axum, http, api, rest, router, handler, extractor, middleware, tower, sqlx, serde, json, auth, session, graceful shutdown, hyper, openapi]
+triggers: [axum, http, api, rest, router, handler, extractor, middleware, tower, sqlx, serde, json, auth, authentication, authorization, session, graceful shutdown, hyper, openapi]
 requires: [rust-core, rust-async]
 related: [rust-data, dioxus]
 sources: [axum, axum-crate, serde, sqlx]

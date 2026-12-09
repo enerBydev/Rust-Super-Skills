@@ -28,6 +28,17 @@ pub struct EvalCase {
     pub expect_reference_terms: Vec<String>,
 }
 
+impl EvalCase {
+    /// Whether the case asserts anything at all. A case without expectations
+    /// would otherwise pass vacuously.
+    pub fn has_expectations(&self) -> bool {
+        self.expect_triggers
+            .iter()
+            .chain(&self.expect_reference_terms)
+            .any(|value| !value.trim().is_empty())
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct EvalOutcome {
     pub id: String,
@@ -62,6 +73,10 @@ pub fn run(project: &Project) -> Result<EvalReport> {
         let mut details = Vec::new();
         let mut failed = false;
         let mut skipped = false;
+        if !case.has_expectations() {
+            failed = true;
+            details.push("case declares no expectations".to_string());
+        }
         let path = project.skills_dir().join(&case.skill).join("SKILL.md");
 
         match fs::read_to_string(&path) {
@@ -226,5 +241,45 @@ mod tests {
         let report = run(&fixture.project).unwrap();
         assert_eq!(report.skipped, 0);
         assert_eq!(report.passed, 1);
+    }
+
+    #[test]
+    fn blank_expectations_are_not_expectations() {
+        let fixture = project_with_sources(Vec::new());
+        let golden = fixture.project.path("evals/golden.toml");
+        fs::write(
+            &golden,
+            "[[case]]\nid = \"blank\"\nprompt = \"x\"\nskill = \"rust-core\"\nexpect_triggers = [\"\"]\n",
+        )
+        .unwrap();
+        let report = run(&fixture.project).unwrap();
+        assert_eq!(report.failed, 1);
+        assert!(report.cases[0].details[0].contains("no expectations"));
+    }
+
+    #[test]
+    fn case_without_expectations_fails() {
+        let fixture = project_with_sources(Vec::new());
+        let golden = fixture.project.path("evals/golden.toml");
+        fs::write(
+            &golden,
+            "[[case]]\nid = \"vacuous\"\nprompt = \"x\"\nskill = \"rust-core\"\n",
+        )
+        .unwrap();
+
+        let report = run(&fixture.project).unwrap();
+        assert_eq!(report.failed, 1);
+        assert_eq!(report.passed, 0);
+        assert!(report.cases[0].details[0].contains("no expectations"));
+
+        let validation = crate::validate::validate(&fixture.project).unwrap();
+        assert!(
+            validation
+                .errors
+                .iter()
+                .any(|error| error.contains("no expectations")),
+            "{:?}",
+            validation.errors
+        );
     }
 }

@@ -4,7 +4,7 @@
 //! swapped into `references/<domain>/<id>/`. A lockfile records provenance so
 //! `status` can measure freshness and `eval` can trust the snapshot.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -99,6 +99,7 @@ pub struct FetchOptions {
     pub offline: bool,
     pub allow_partial: bool,
     pub report: Option<std::path::PathBuf>,
+    pub prune: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -131,6 +132,9 @@ pub struct SourceOutcome {
 #[derive(Debug, Default, Serialize)]
 pub struct FetchReport {
     pub outcomes: Vec<SourceOutcome>,
+    /// Source ids whose references tree and lock entry were removed (or, under
+    /// `--dry-run`, would be removed) by `--prune`.
+    pub pruned: Vec<String>,
     pub files: u64,
     pub bytes: u64,
 }
@@ -351,10 +355,14 @@ pub fn run(
         }
     }
 
+    if options.prune {
+        report.pruned = prune_sources(project, &mut lock, options.dry_run)?;
+    }
+
     if !options.dry_run {
         lock.save(&project.lock_path())?;
         if let Some(path) = &options.report
-            && (report.fetched() > 0 || report.failures() > 0)
+            && (report.fetched() > 0 || report.failures() > 0 || !report.pruned.is_empty())
         {
             append_report(path, &report)?;
         }
@@ -362,7 +370,66 @@ pub fn run(
     metrics.incr("sources_fetched", report.fetched() as u64);
     metrics.incr("sources_failed", report.failures() as u64);
     metrics.incr("sources_unchanged", report.unchanged() as u64);
+    metrics.incr("sources_pruned", report.pruned.len() as u64);
     Ok(report)
+}
+
+/// Remove `references/<domain>/<id>` trees and lockfile entries for sources
+/// that are no longer declared in `sources.toml` or are disabled. With
+/// `dry_run` nothing is deleted; the returned ids are what would be pruned.
+fn prune_sources(project: &Project, lock: &mut LockFile, dry_run: bool) -> Result<Vec<String>> {
+    let active: BTreeSet<(&str, &str)> = project
+        .sources
+        .sources
+        .iter()
+        .filter(|source| source.enabled)
+        .map(|source| (source.domain.as_str(), source.id.as_str()))
+        .collect();
+    let active_ids: BTreeSet<&str> = active.iter().map(|(_, id)| *id).collect();
+    let mut pruned = BTreeSet::new();
+
+    let references = project.references_dir();
+    if references.is_dir() {
+        for domain in fs::read_dir(&references)
+            .with_context(|| format!("reading {}", references.display()))?
+        {
+            let domain = domain?;
+            if !domain.file_type()?.is_dir() {
+                continue;
+            }
+            let domain_name = domain.file_name().to_string_lossy().into_owned();
+            for entry in fs::read_dir(domain.path())? {
+                let entry = entry?;
+                if !entry.file_type()?.is_dir() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                // A leftover staging tree belongs to the same source id.
+                let id = name.strip_suffix(".staging").unwrap_or(&name);
+                if active.contains(&(domain_name.as_str(), id)) {
+                    continue;
+                }
+                if !dry_run {
+                    fs::remove_dir_all(entry.path())
+                        .with_context(|| format!("removing {}", entry.path().display()))?;
+                }
+                pruned.insert(id.to_string());
+            }
+        }
+    }
+
+    let stale_ids: Vec<String> = lock
+        .sources
+        .keys()
+        .filter(|id| !active_ids.contains(id.as_str()))
+        .cloned()
+        .collect();
+    for id in stale_ids {
+        lock.sources.remove(&id);
+        pruned.insert(id);
+    }
+
+    Ok(pruned.into_iter().collect())
 }
 
 /// Human-readable report for the CLI.
@@ -404,6 +471,9 @@ pub fn render_human(report: &FetchReport) -> String {
             out.push_str(&format!(" - {message}"));
         }
         out.push('\n');
+    }
+    if !report.pruned.is_empty() {
+        out.push_str(&format!("  prune: {}\n", report.pruned.join(", ")));
     }
     out
 }
@@ -450,6 +520,9 @@ pub fn append_report(path: &Path, report: &FetchReport) -> Result<()> {
         }
         text.push('\n');
     }
+    if !report.pruned.is_empty() {
+        text.push_str(&format!("- pruned: {}\n", report.pruned.join(", ")));
+    }
     let mut file = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -457,6 +530,26 @@ pub fn append_report(path: &Path, report: &FetchReport) -> Result<()> {
         .with_context(|| format!("opening sync log {}", path.display()))?;
     file.write_all(text.as_bytes())
         .with_context(|| format!("appending sync log {}", path.display()))
+}
+
+/// Effective per-file byte cap: the source override, else the pack setting.
+fn effective_max_file_bytes(source: &Source, project: &Project) -> u64 {
+    source
+        .max_file_bytes
+        .unwrap_or(project.sources.settings.max_file_bytes)
+}
+
+/// Warn when a kept file is close to the cap (strictly above 90% of it).
+fn warn_if_near_max_file_bytes(source: &Source, path: &str, bytes: u64, limit: u64) {
+    if u128::from(bytes) * 10 > u128::from(limit) * 9 {
+        tracing::warn!(
+            source = %source.id,
+            path,
+            bytes,
+            limit,
+            "file is above 90% of max_file_bytes"
+        );
+    }
 }
 
 fn fetch_raw_git(
@@ -478,7 +571,16 @@ fn fetch_raw_git(
         if let Some(parent) = cache.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut args = vec!["clone".to_string(), "--depth".to_string(), "1".to_string()];
+        // `--filter=blob:none --sparse` downloads commits and trees but skips
+        // blobs until the sparse patterns below ask for them. Servers without
+        // filter support warn and clone everything, which still works.
+        let mut args = vec![
+            "clone".to_string(),
+            "--depth".to_string(),
+            "1".to_string(),
+            "--filter=blob:none".to_string(),
+            "--sparse".to_string(),
+        ];
         if let Some(branch) = branch {
             args.push("--branch".to_string());
             args.push(branch.to_string());
@@ -489,6 +591,7 @@ fn fetch_raw_git(
             fs::remove_dir_all(&cache).ok();
             return Err(err);
         }
+        set_sparse_checkout(&cache, include)?;
     } else if !offline {
         let cache_arg = cache.to_string_lossy().into_owned();
         run_git(&[
@@ -501,19 +604,15 @@ fn fetch_raw_git(
         ])?;
         run_git(&[
             "-C".to_string(),
-            cache_arg,
+            cache_arg.clone(),
             "reset".to_string(),
             "--hard".to_string(),
             "FETCH_HEAD".to_string(),
         ])?;
+        set_sparse_checkout(&cache, include)?;
     }
 
-    let mut builder = GlobSetBuilder::new();
-    for pattern in include {
-        builder
-            .add(Glob::new(pattern).with_context(|| format!("invalid include glob `{pattern}`"))?);
-    }
-    let globs = builder.build()?;
+    let globs = include_globs(include)?;
 
     let mut matches: Vec<PathBuf> = Vec::new();
     for entry in WalkDir::new(&cache)
@@ -546,14 +645,16 @@ fn fetch_raw_git(
     reset_dir(&staging)?;
 
     let mut oversized = 0u64;
+    let limit = effective_max_file_bytes(source, project);
     for file in matches {
         let relative = file.strip_prefix(&cache)?.to_path_buf();
         let metadata = fs::metadata(&file)?;
-        if metadata.len() > project.sources.settings.max_file_bytes {
+        if metadata.len() > limit {
             oversized += 1;
-            tracing::warn!(path = %relative.display(), bytes = metadata.len(), "skipping oversized file");
+            tracing::warn!(path = %relative.display(), bytes = metadata.len(), limit, "skipping oversized file");
             continue;
         }
+        warn_if_near_max_file_bytes(source, &relative.to_string_lossy(), metadata.len(), limit);
         let data = fs::read(&file)?;
         let destination = staging.join(&relative);
         if let Some(parent) = destination.parent() {
@@ -578,6 +679,57 @@ fn fetch_raw_git(
     })
 }
 
+/// Materialize only the paths matching `include` in the cached clone.
+/// `--no-cone` keeps the globs as-is instead of reinterpreting them as
+/// directories, so a pattern like `src/*.md` stays a file pattern.
+fn set_sparse_checkout(cache: &Path, include: &[String]) -> Result<()> {
+    if include.is_empty() {
+        return Ok(());
+    }
+    let globs = include_globs(include)?;
+    let cache_arg = cache.to_string_lossy().into_owned();
+    let output = Command::new("git")
+        .args(["-C", &cache_arg, "ls-tree", "-r", "--name-only", "HEAD"])
+        .output()
+        .context("failed to list the git tree for sparse checkout")?;
+    if !output.status.success() {
+        bail!(
+            "git ls-tree failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    // Use the exact matching paths instead of the globs: `--no-cone` follows
+    // gitignore rules where `*` does not cross `/`, while globset lets it
+    // match separators. Exact paths are precise, keep nested matches, and are
+    // recomputed on every update (so changing `include` is safe).
+    let paths: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|path| globs.is_match(path))
+        .map(str::to_string)
+        .collect();
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec![
+        "-C".to_string(),
+        cache_arg,
+        "sparse-checkout".to_string(),
+        "set".to_string(),
+        "--no-cone".to_string(),
+    ];
+    args.extend(paths);
+    run_git(&args)
+}
+
+fn include_globs(include: &[String]) -> Result<globset::GlobSet> {
+    let mut builder = GlobSetBuilder::new();
+    for pattern in include {
+        builder
+            .add(Glob::new(pattern).with_context(|| format!("invalid include glob `{pattern}`"))?);
+    }
+    Ok(builder.build()?)
+}
+
 fn fetch_http(
     project: &Project,
     source: &Source,
@@ -597,14 +749,16 @@ fn fetch_http(
     } else {
         transport.get(url)?
     };
-    if bytes.len() as u64 > project.sources.settings.max_file_bytes {
+    let limit = effective_max_file_bytes(source, project);
+    if bytes.len() as u64 > limit {
         bail!(
             "{} is {} bytes, above max_file_bytes ({})",
             url,
             bytes.len(),
-            project.sources.settings.max_file_bytes
+            limit
         );
     }
+    warn_if_near_max_file_bytes(source, url, bytes.len() as u64, limit);
     if !offline {
         write_atomic(&dest_root, &source.id, dest_file, &bytes)?;
     }
@@ -635,9 +789,14 @@ fn fetch_crates_api(
     } else {
         transport.get(&format!("https://crates.io/api/v1/crates/{krate}"))?
     };
-    if bytes.len() as u64 > project.sources.settings.max_file_bytes {
-        bail!("crates.io response for `{krate}` exceeds max_file_bytes");
+    let limit = effective_max_file_bytes(source, project);
+    if bytes.len() as u64 > limit {
+        bail!(
+            "crates.io response for `{krate}` is {} bytes, above max_file_bytes ({limit})",
+            bytes.len()
+        );
     }
+    warn_if_near_max_file_bytes(source, krate, bytes.len() as u64, limit);
     let value: serde_json::Value = serde_json::from_slice(&bytes)
         .with_context(|| format!("parsing crates.io JSON for `{krate}`"))?;
     let version = value
@@ -775,12 +934,40 @@ mod tests {
             priority: 1,
             tags: Vec::new(),
             enabled: true,
+            max_file_bytes: None,
             fetch,
         }
     }
 
     fn metrics() -> MetricsRecorder {
         MetricsRecorder::new("fetch")
+    }
+
+    fn lock_with(ids: &[&str]) -> LockFile {
+        LockFile {
+            version: 1,
+            sources: ids
+                .iter()
+                .map(|id| {
+                    (
+                        id.to_string(),
+                        LockEntry {
+                            fetched_at: "2026-01-01T00:00:00Z".to_string(),
+                            hash: "h".to_string(),
+                            files: 1,
+                            bytes: 1,
+                            crate_version: None,
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    fn write_reference(project: &Project, domain: &str, id: &str, file: &str) {
+        let dir = project.references_dir().join(domain).join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(file), "content").unwrap();
     }
 
     /// Portable `file://` URL for a local repository (works on Windows too).
@@ -1035,5 +1222,378 @@ mod tests {
                 .join("core/demo/src/b.txt")
                 .exists()
         );
+    }
+
+    fn git(repo: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .current_dir(repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn commit_files(repo: &Path, files: &[(&str, &str)], message: &str) {
+        for (path, contents) in files {
+            let path = repo.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+        git(repo, &["add", "."]);
+        git(
+            repo,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-m",
+                message,
+            ],
+        );
+    }
+
+    #[test]
+    fn raw_git_sparse_checkout_leaves_excluded_files_unmaterialized() {
+        let repo = tempfile::tempdir().unwrap();
+        git(repo.path(), &["init"]);
+        commit_files(
+            repo.path(),
+            &[
+                ("src/a.md", "# A"),
+                ("src/b.txt", "B"),
+                ("src/sub/deep.md", "# Deep"),
+                ("src/sub/deep.txt", "nope"),
+                ("notes/c.md", "# C"),
+            ],
+            "init",
+        );
+        let source = source_with(
+            FetchSpec::RawGit {
+                repo: file_url(repo.path()),
+                include: vec!["src/*.md".to_string()],
+                branch: None,
+            },
+            "core",
+        );
+        let fixture = project_with_sources(vec![source]);
+        let transport = FakeTransport { body: Vec::new() };
+        let mut metrics = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut metrics,
+        )
+        .unwrap();
+        assert_eq!(report.failures(), 0, "{report:?}");
+
+        let cache = fixture
+            .project
+            .path(&fixture.project.sources.settings.cache_dir)
+            .join("git/demo");
+        assert!(cache.join(".git/info/sparse-checkout").is_file());
+        assert!(cache.join("src/a.md").is_file());
+        // Excluded paths must not be materialized in the checkout at all,
+        // not merely skipped when copying to references/.
+        assert!(!cache.join("src/b.txt").exists());
+        assert!(!cache.join("notes").exists());
+        // globset lets `*` cross `/`, so a nested match must be materialized;
+        // exact sparse paths make gitignore semantics irrelevant.
+        assert!(cache.join("src/sub/deep.md").is_file());
+        assert!(!cache.join("src/sub/deep.txt").exists());
+
+        let stored = fixture.project.references_dir().join("core/demo");
+        assert!(stored.join("src/a.md").is_file());
+        assert!(!stored.join("src/b.txt").exists());
+        assert!(stored.join("src/sub/deep.md").is_file());
+    }
+
+    #[test]
+    fn raw_git_update_reapplies_sparse_checkout() {
+        let repo = tempfile::tempdir().unwrap();
+        git(repo.path(), &["init"]);
+        commit_files(
+            repo.path(),
+            &[("src/a.md", "# A"), ("src/b.txt", "B")],
+            "init",
+        );
+        let source = source_with(
+            FetchSpec::RawGit {
+                repo: file_url(repo.path()),
+                include: vec!["src/*.md".to_string()],
+                branch: None,
+            },
+            "core",
+        );
+        let fixture = project_with_sources(vec![source]);
+        let transport = FakeTransport { body: Vec::new() };
+        let mut first = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut first,
+        )
+        .unwrap();
+
+        commit_files(
+            repo.path(),
+            &[("src/new.md", "# New"), ("src/new.txt", "N")],
+            "more",
+        );
+        let mut second = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut second,
+        )
+        .unwrap();
+        assert_eq!(report.failures(), 0, "{report:?}");
+
+        let cache = fixture
+            .project
+            .path(&fixture.project.sources.settings.cache_dir)
+            .join("git/demo");
+        assert!(cache.join("src/new.md").is_file());
+        assert!(!cache.join("src/new.txt").exists());
+        assert!(
+            fixture
+                .project
+                .references_dir()
+                .join("core/demo/src/new.md")
+                .is_file()
+        );
+    }
+
+    #[test]
+    fn per_source_max_file_bytes_override_rejects_large_file() {
+        let mut source = http_source("demo");
+        source.max_file_bytes = Some(4);
+        let fixture = project_with_sources(vec![source]);
+        let transport = FakeTransport {
+            body: b"12345".to_vec(),
+        };
+        let mut metrics = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut metrics,
+        )
+        .unwrap();
+        assert_eq!(report.failures(), 1);
+        let message = report.outcomes[0].message.as_deref().unwrap();
+        assert!(message.contains("max_file_bytes"), "{message}");
+        assert!(
+            !fixture
+                .project
+                .references_dir()
+                .join("core/demo/x.md")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn raw_git_honours_per_source_max_file_bytes_override() {
+        let mut source = source_with(
+            FetchSpec::RawGit {
+                repo: "https://example.com/repo.git".to_string(),
+                include: vec!["*.md".to_string()],
+                branch: None,
+            },
+            "core",
+        );
+        source.max_file_bytes = Some(4);
+        let fixture = project_with_sources(vec![source]);
+        // Seed the clone cache so offline mode reads it without git.
+        let cache = fixture
+            .project
+            .path(&fixture.project.sources.settings.cache_dir)
+            .join("git/demo");
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("small.md"), "ok").unwrap();
+        fs::write(cache.join("big.md"), "too big").unwrap();
+        let transport = FakeTransport { body: Vec::new() };
+        let options = FetchOptions {
+            offline: true,
+            ..FetchOptions::default()
+        };
+        let mut metrics = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut metrics).unwrap();
+        assert_eq!(report.failures(), 0, "{report:?}");
+        let stored = fixture.project.references_dir().join("core/demo");
+        assert!(stored.join("small.md").is_file());
+        assert!(!stored.join("big.md").exists());
+        assert!(
+            report.outcomes[0]
+                .message
+                .as_deref()
+                .unwrap()
+                .contains("oversized")
+        );
+    }
+    #[test]
+    fn prune_removes_undeclared_sources_from_references_and_lock() {
+        let fixture = project_with_sources(vec![http_source("demo")]);
+        write_reference(&fixture.project, "core", "gone", "old.md");
+        write_reference(&fixture.project, "web", "ghost", "old.md");
+        lock_with(&["demo", "gone"])
+            .save(&fixture.project.lock_path())
+            .unwrap();
+
+        let transport = FakeTransport {
+            body: b"x".to_vec(),
+        };
+        let options = FetchOptions {
+            prune: true,
+            ..FetchOptions::default()
+        };
+        let mut metrics = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut metrics).unwrap();
+
+        assert_eq!(report.pruned, vec!["ghost".to_string(), "gone".to_string()]);
+        assert!(!fixture.project.references_dir().join("core/gone").exists());
+        assert!(!fixture.project.references_dir().join("web/ghost").exists());
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        assert!(lock.sources.contains_key("demo"));
+        assert!(!lock.sources.contains_key("gone"));
+    }
+
+    #[test]
+    fn prune_removes_disabled_sources() {
+        let mut source = http_source("demo");
+        source.enabled = false;
+        let fixture = project_with_sources(vec![source]);
+        write_reference(&fixture.project, "core", "demo", "x.md");
+        lock_with(&["demo"])
+            .save(&fixture.project.lock_path())
+            .unwrap();
+
+        let transport = FakeTransport {
+            body: b"x".to_vec(),
+        };
+        let options = FetchOptions {
+            prune: true,
+            ..FetchOptions::default()
+        };
+        let mut metrics = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut metrics).unwrap();
+
+        assert_eq!(report.pruned, vec!["demo".to_string()]);
+        assert!(!fixture.project.references_dir().join("core/demo").exists());
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        assert!(lock.sources.is_empty());
+    }
+
+    #[test]
+    fn prune_keeps_declared_enabled_sources() {
+        let fixture = project_with_sources(vec![http_source("demo")]);
+        let transport = FakeTransport {
+            body: b"x".to_vec(),
+        };
+        let mut first = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut first,
+        )
+        .unwrap();
+        assert!(
+            fixture
+                .project
+                .references_dir()
+                .join("core/demo/x.md")
+                .is_file()
+        );
+
+        let options = FetchOptions {
+            prune: true,
+            ..FetchOptions::default()
+        };
+        let mut second = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut second).unwrap();
+
+        assert!(report.pruned.is_empty(), "{:?}", report.pruned);
+        assert!(
+            fixture
+                .project
+                .references_dir()
+                .join("core/demo/x.md")
+                .is_file()
+        );
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        assert!(lock.sources.contains_key("demo"));
+    }
+
+    #[test]
+    fn prune_dry_run_reports_without_deleting() {
+        let fixture = project_with_sources(Vec::new());
+        write_reference(&fixture.project, "core", "gone", "old.md");
+        lock_with(&["gone"])
+            .save(&fixture.project.lock_path())
+            .unwrap();
+        let lock_before = fs::read_to_string(fixture.project.lock_path()).unwrap();
+
+        let transport = FakeTransport { body: Vec::new() };
+        let options = FetchOptions {
+            prune: true,
+            dry_run: true,
+            ..FetchOptions::default()
+        };
+        let mut metrics = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut metrics).unwrap();
+
+        assert_eq!(report.pruned, vec!["gone".to_string()]);
+        assert!(
+            fixture
+                .project
+                .references_dir()
+                .join("core/gone/old.md")
+                .is_file()
+        );
+        assert_eq!(
+            fs::read_to_string(fixture.project.lock_path()).unwrap(),
+            lock_before
+        );
+    }
+
+    #[test]
+    fn without_prune_stale_references_and_lock_entries_are_kept() {
+        let fixture = project_with_sources(vec![http_source("demo")]);
+        write_reference(&fixture.project, "core", "gone", "old.md");
+        lock_with(&["demo", "gone"])
+            .save(&fixture.project.lock_path())
+            .unwrap();
+
+        let transport = FakeTransport {
+            body: b"x".to_vec(),
+        };
+        let mut metrics = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut metrics,
+        )
+        .unwrap();
+
+        assert!(report.pruned.is_empty());
+        assert!(
+            fixture
+                .project
+                .references_dir()
+                .join("core/gone/old.md")
+                .is_file()
+        );
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        assert!(lock.sources.contains_key("gone"));
     }
 }

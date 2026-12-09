@@ -6,6 +6,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `ruststack notice [--check]`: deterministic third-party `NOTICE.md` from the
+  source registry and lockfile.
+- `fetch --prune`: removes references trees and lock entries for undeclared or
+  disabled sources.
+- `install --with-cli`: ships the running `ruststack` binary inside the pack so
+  `search`/`route` work for installed agents.
+- Sparse checkout (`--filter=blob:none --sparse`) with exact matched paths for
+  raw-git sources.
+- Per-source `max_file_bytes` override, applied by fetch, search and scan.
+- `scan` v2: severity levels, zero-width normalization and reviewed waivers
+  (`security/scan-waivers.toml`).
+- `route` matches triggers on word boundaries with plural tolerance.
+- `eval` fails cases without expectations (blank strings included).
+- `install --check` verifies the CLI executable bit.
+- CI now runs on `develop` as well.
+
+### Changed
+
+- `install --check` hints at `--with-references` / `--with-cli` when the
+  manifest drifts.
+
+### Added
+
+- `fetch --prune`: after ingestion, removes `references/<domain>/<id>` trees
+  and lockfile entries for sources that are no longer declared in
+  `sources.toml` or are disabled. `--dry-run` reports what would be pruned
+  without deleting anything; the fetch report gains a `pruned` list.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

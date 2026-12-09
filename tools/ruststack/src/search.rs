@@ -54,7 +54,6 @@ pub fn run(project: &Project, options: &SearchOptions) -> Result<SearchReport> {
         return Ok(report);
     }
     let limit = options.effective_limit();
-    let max_bytes = project.sources.settings.max_file_bytes;
 
     let mut files: Vec<PathBuf> = WalkDir::new(&root)
         .into_iter()
@@ -80,7 +79,9 @@ pub fn run(project: &Project, options: &SearchOptions) -> Result<SearchReport> {
         {
             continue;
         }
-        if fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0) > max_bytes {
+        if fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0)
+            > project.max_file_bytes_for(relative.split('/').nth(1).unwrap_or_default())
+        {
             continue;
         }
         let Ok(content) = fs::read_to_string(&path) else {
@@ -180,6 +181,18 @@ mod tests {
         .unwrap();
         assert_eq!(report.hits.len(), 1);
         assert!(report.hits[0].path.contains("axum"));
+    }
+
+    #[test]
+    fn honours_per_source_size_limit() {
+        let mut source = crate::test_support::http_source("demo");
+        source.max_file_bytes = Some(1);
+        let fixture = project_with_sources(vec![source]);
+        let dir = fixture.project.references_dir().join("core/demo");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("doc.md"), "ab").unwrap();
+        let report = run(&fixture.project, &options("a")).unwrap();
+        assert_eq!(report.files_scanned, 0);
     }
 
     #[test]

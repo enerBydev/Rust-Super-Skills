@@ -46,11 +46,22 @@ pub enum Command {
         /// Append a Markdown summary to this file (SYNC_LOG.md in CI).
         #[arg(long)]
         report: Option<PathBuf>,
+        /// Remove references trees and lock entries for sources that are no
+        /// longer declared in sources.toml or are disabled.
+        #[arg(long)]
+        prune: bool,
     },
 
     /// Generate or verify references/INDEX.md and llms.txt.
     Index {
         /// Fail when generated files are stale instead of writing them.
+        #[arg(long)]
+        check: bool,
+    },
+
+    /// Generate or verify NOTICE.md (third-party licenses).
+    Notice {
+        /// Fail when NOTICE.md is stale instead of writing it.
         #[arg(long)]
         check: bool,
     },
@@ -72,6 +83,10 @@ pub enum Command {
         /// Also copy the knowledge snapshot next to the adapters.
         #[arg(long)]
         with_references: bool,
+        /// Also install the running `ruststack` binary under
+        /// `.rust-super-skills/bin/` so agents can search/route without PATH.
+        #[arg(long)]
+        with_cli: bool,
     },
 
     /// Show freshness and inventory of the knowledge pack.
@@ -158,6 +173,7 @@ impl Command {
             Command::Validate => "validate",
             Command::Fetch { .. } => "fetch",
             Command::Index { .. } => "index",
+            Command::Notice { .. } => "notice",
             Command::Install { .. } => "install",
             Command::Status { .. } => "status",
             Command::Doctor => "doctor",

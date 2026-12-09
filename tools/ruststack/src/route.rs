@@ -29,7 +29,10 @@ pub fn run(project: &Project, query: &str, limit: usize) -> Result<RouteReport> 
         let mut matched: Vec<String> = Vec::new();
         for trigger in metadata.list("triggers") {
             let trigger = trigger.trim().to_lowercase();
-            if !trigger.is_empty() && query.contains(&trigger) && !matched.contains(&trigger) {
+            if !trigger.is_empty()
+                && matches_trigger(&query, &trigger)
+                && !matched.contains(&trigger)
+            {
                 matched.push(trigger);
             }
         }
@@ -54,6 +57,36 @@ pub fn run(project: &Project, query: &str, limit: usize) -> Result<RouteReport> 
         query: query.to_string(),
         candidates,
     })
+}
+
+/// Match a trigger against the query on word boundaries, tolerating a common
+/// plural suffix (`s`, `es`) on the query word: "server functions" still
+/// matches the trigger "server function", while "author" does not match "auth".
+fn matches_trigger(query: &str, trigger: &str) -> bool {
+    let query_words = words(query);
+    let trigger_words = words(trigger);
+    if trigger_words.is_empty() || trigger_words.len() > query_words.len() {
+        return false;
+    }
+    query_words.windows(trigger_words.len()).any(|window| {
+        window
+            .iter()
+            .zip(&trigger_words)
+            .all(|(query_word, trigger_word)| word_matches(query_word, trigger_word))
+    })
+}
+
+/// Split text into alphanumeric words, discarding punctuation.
+fn words(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+fn word_matches(query_word: &str, trigger_word: &str) -> bool {
+    query_word == trigger_word
+        || query_word.strip_suffix("es") == Some(trigger_word)
+        || query_word.strip_suffix('s') == Some(trigger_word)
 }
 
 fn skill_documents(project: &Project) -> Result<Vec<(String, Frontmatter)>> {
@@ -105,7 +138,21 @@ pub fn render_human(report: &RouteReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::project_with_sources;
+    use crate::test_support::{Fixture, project_with_sources};
+
+    /// The default fixture plus a `rust-web` skill carrying the triggers the
+    /// routing tests exercise.
+    fn fixture_with_web_triggers() -> Fixture {
+        let fixture = project_with_sources(Vec::new());
+        let skill_dir = fixture.project.root.join("skills/rust-web");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: rust-web\ndescription: web skill\ntriggers: [auth, server function, signal]\n---\n# Web\n",
+        )
+        .unwrap();
+        fixture
+    }
 
     #[test]
     fn routes_rust_core_queries() {
@@ -132,5 +179,49 @@ mod tests {
         let fixture = project_with_sources(Vec::new());
         let report = run(&fixture.project, "rust", 1).unwrap();
         assert_eq!(report.candidates.len(), 1);
+    }
+
+    #[test]
+    fn trigger_matching_respects_word_boundaries() {
+        let fixture = fixture_with_web_triggers();
+
+        let report = run(&fixture.project, "how do i author a book about rust", 10).unwrap();
+        assert!(
+            report
+                .candidates
+                .iter()
+                .all(|candidate| candidate.skill != "rust-web"),
+            "author must not match the auth trigger: {:?}",
+            report.candidates
+        );
+
+        let report = run(&fixture.project, "auth middleware", 10).unwrap();
+        let web = report
+            .candidates
+            .iter()
+            .find(|candidate| candidate.skill == "rust-web")
+            .expect("auth middleware should route to rust-web");
+        assert!(web.matched.contains(&"auth".to_string()));
+    }
+
+    #[test]
+    fn trigger_matching_tolerates_common_plurals() {
+        let fixture = fixture_with_web_triggers();
+
+        let report = run(&fixture.project, "server functions", 10).unwrap();
+        let web = report
+            .candidates
+            .iter()
+            .find(|candidate| candidate.skill == "rust-web")
+            .expect("server functions should route to rust-web");
+        assert!(web.matched.contains(&"server function".to_string()));
+
+        let report = run(&fixture.project, "signals", 10).unwrap();
+        let web = report
+            .candidates
+            .iter()
+            .find(|candidate| candidate.skill == "rust-web")
+            .expect("signals should route to rust-web");
+        assert!(web.matched.contains(&"signal".to_string()));
     }
 }

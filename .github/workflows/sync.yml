@@ -31,6 +31,9 @@ jobs:
       - name: Regenerate index
         run: cargo run -q -p ruststack -- index
 
+      - name: Regenerate third-party notice
+        run: cargo run -q -p ruststack -- notice
+
       - name: Scan fetched knowledge (advisory)
         run: cargo run -q -p ruststack -- scan
 

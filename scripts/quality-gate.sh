@@ -18,6 +18,9 @@ cargo run -q -p ruststack -- validate
 echo "== index =="
 cargo run -q -p ruststack -- index --check
 
+echo "== notice =="
+cargo run -q -p ruststack -- notice --check
+
 echo "== eval =="
 cargo run -q -p ruststack -- eval
 

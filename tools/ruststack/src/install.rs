@@ -3,13 +3,16 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use walkdir::WalkDir;
 
 use crate::project::Project;
+
+/// Machine-readable record of what was installed.
+const MANIFEST_PATH: &str = ".rust-super-skills/manifest.json";
 
 /// Supported agent layouts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +96,7 @@ pub struct InstallOptions {
     pub force: bool,
     pub check: bool,
     pub with_references: bool,
+    pub with_cli: bool,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -103,11 +107,53 @@ pub struct InstallReport {
     pub unchanged: Vec<String>,
     pub missing: Vec<String>,
     pub conflicts: Vec<String>,
+    /// Extra guidance for conflicts the user can resolve by changing flags.
+    pub hints: Vec<String>,
 }
 
 impl InstallReport {
     pub fn ok(&self) -> bool {
         self.conflicts.is_empty() && self.missing.is_empty()
+    }
+
+    /// When the manifest is the file in conflict, the drift is often just a
+    /// mismatched flag; point at the flags that reconcile it.
+    fn note_manifest_hints(
+        &mut self,
+        relative: &Path,
+        existing: &[u8],
+        with_references: bool,
+        with_cli: bool,
+    ) {
+        if relative != Path::new(MANIFEST_PATH) {
+            return;
+        }
+        let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(existing) else {
+            return;
+        };
+        let installed = |key: &str| manifest.get(key).and_then(|value| value.as_bool());
+        let hint = match installed("references") {
+            Some(true) if !with_references => {
+                Some("installed with references: re-run with --with-references")
+            }
+            Some(false) if with_references => {
+                Some("installed without references: re-run without --with-references")
+            }
+            _ => None,
+        };
+        if let Some(hint) = hint {
+            self.hints.push(format!("{MANIFEST_PATH}: {hint}"));
+        }
+        let hint = match installed("cli") {
+            Some(true) if !with_cli => Some("installed with the CLI: re-run with --with-cli"),
+            Some(false) | None if with_cli => {
+                Some("installed without the CLI: re-run without --with-cli")
+            }
+            _ => None,
+        };
+        if let Some(hint) = hint {
+            self.hints.push(format!("{MANIFEST_PATH}: {hint}"));
+        }
     }
 }
 
@@ -123,6 +169,7 @@ pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallRep
         ..InstallReport::default()
     };
 
+    let cli_bin = cli_bin_path();
     for (relative, bytes) in plan {
         let path = options.dest.join(&relative);
         let display = relative.display().to_string();
@@ -135,15 +182,31 @@ pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallRep
         };
         match existing {
             Some(existing) if existing == bytes => {
+                if options.check && relative == cli_bin && !is_executable(&path) {
+                    report.conflicts.push(format!("{display} (not executable)"));
+                    continue;
+                }
                 report.unchanged.push(display);
                 continue;
             }
-            Some(_) if options.check => {
+            Some(existing) if options.check => {
                 report.conflicts.push(display);
+                report.note_manifest_hints(
+                    &relative,
+                    &existing,
+                    options.with_references,
+                    options.with_cli,
+                );
                 continue;
             }
-            Some(_) if !options.force => {
+            Some(existing) if !options.force => {
                 report.conflicts.push(display);
+                report.note_manifest_hints(
+                    &relative,
+                    &existing,
+                    options.with_references,
+                    options.with_cli,
+                );
                 continue;
             }
             None if options.check => {
@@ -156,6 +219,9 @@ pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallRep
             fs::create_dir_all(parent)?;
         }
         fs::write(&path, &bytes).with_context(|| format!("writing {}", path.display()))?;
+        if relative == cli_bin {
+            set_executable(&path)?;
+        }
         report.written.push(display);
     }
     Ok(report)
@@ -192,18 +258,24 @@ fn plan(project: &Project, options: &InstallOptions) -> Result<BTreeMap<PathBuf,
         .collect();
     labels.sort_unstable();
     labels.dedup();
-    let manifest = serde_json::json!({
+    let mut manifest = serde_json::json!({
         "pack": "Rust-Super-Skills",
         "version": pack_version(project),
         "targets": labels,
         "references": options.with_references,
     });
+    if options.with_cli {
+        manifest["cli"] = serde_json::Value::Bool(true);
+    }
     let mut manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
     manifest_bytes.push(b'\n');
-    actions.insert(
-        PathBuf::from(".rust-super-skills/manifest.json"),
-        manifest_bytes,
-    );
+    actions.insert(PathBuf::from(MANIFEST_PATH), manifest_bytes);
+
+    if options.with_cli {
+        let exe = std::env::current_exe().context("locating the running ruststack binary")?;
+        let bytes = fs::read(&exe).with_context(|| format!("reading {}", exe.display()))?;
+        actions.insert(cli_bin_path(), bytes);
+    }
 
     for target in &options.targets {
         if let Some(skills_root) = skills_root(*target) {
@@ -244,6 +316,38 @@ fn pack_version(project: &Project) -> String {
     fs::read_to_string(project.path("VERSION"))
         .map(|text| text.trim().to_string())
         .unwrap_or_else(|_| "unknown".to_string())
+}
+
+/// Installed location of the CLI binary copied by `--with-cli`.
+fn cli_bin_path() -> PathBuf {
+    PathBuf::from(".rust-super-skills/bin")
+        .join(format!("ruststack{}", std::env::consts::EXE_SUFFIX))
+}
+
+#[cfg(unix)]
+fn set_executable(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut permissions = fs::metadata(path)?.permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(path, permissions).with_context(|| format!("chmod {}", path.display()))
+}
+
+#[cfg(not(unix))]
+fn set_executable(_path: &Path) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path)
+        .map(|meta| meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_executable(_path: &Path) -> bool {
+    true
 }
 
 fn skills_root(target: Target) -> Option<&'static str> {
@@ -337,6 +441,9 @@ pub fn render_human(report: &InstallReport) -> String {
     for conflict in &report.conflicts {
         out.push_str(&format!("  [conflict] {conflict}\n"));
     }
+    for hint in &report.hints {
+        out.push_str(&format!("  [hint]     {hint}\n"));
+    }
     for missing in &report.missing {
         out.push_str(&format!("  [missing]  {missing}\n"));
     }
@@ -355,6 +462,7 @@ mod tests {
             force,
             check,
             with_references: false,
+            with_cli: false,
         }
     }
 
@@ -500,5 +608,142 @@ mod tests {
         opts.with_references = true;
         install(&fixture.project, &opts).unwrap();
         assert!(dest.path().join("references/core/demo/doc.md").is_file());
+    }
+
+    #[test]
+    fn check_hints_when_references_flag_mismatches_manifest() {
+        let fixture = project_with_sources(Vec::new());
+        let references = fixture.project.references_dir().join("core/demo");
+        fs::create_dir_all(&references).unwrap();
+        fs::write(references.join("doc.md"), "hello").unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Codex], false, true);
+        opts.dest = dest.path().to_path_buf();
+        opts.with_references = true;
+        install(&fixture.project, &opts).unwrap();
+
+        // Installed with references, checked without: suggest adding the flag.
+        let check = install(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                with_references: false,
+                ..opts.clone()
+            },
+        )
+        .unwrap();
+        assert!(!check.ok());
+        assert_eq!(
+            check.conflicts,
+            vec![".rust-super-skills/manifest.json".to_string()]
+        );
+        assert_eq!(check.hints.len(), 1);
+        assert!(check.hints[0].contains("re-run with --with-references"));
+        assert!(render_human(&check).contains("[hint]"));
+
+        // Installed without references, checked with: suggest dropping the flag.
+        let mut plain = opts;
+        plain.with_references = false;
+        install(&fixture.project, &plain).unwrap();
+        let check = install(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                with_references: true,
+                ..plain
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            check.conflicts,
+            vec![".rust-super-skills/manifest.json".to_string()]
+        );
+        assert!(
+            check
+                .hints
+                .iter()
+                .any(|hint| hint.contains("re-run without --with-references"))
+        );
+    }
+
+    #[test]
+    fn with_cli_copies_the_running_binary_and_check_verifies_it() {
+        let fixture = project_with_sources(Vec::new());
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Codex], false, false);
+        opts.dest = dest.path().to_path_buf();
+        let bin = dest.path().join(cli_bin_path());
+
+        // Without the flag nothing extra is installed.
+        install(&fixture.project, &opts).unwrap();
+        assert!(!bin.exists());
+        let manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dest.path().join(MANIFEST_PATH)).unwrap())
+                .unwrap();
+        assert!(manifest.get("cli").is_none());
+
+        // With the flag the running binary is copied and recorded.
+        opts.with_cli = true;
+        opts.force = true;
+        let report = install(&fixture.project, &opts).unwrap();
+        assert!(report.ok());
+        assert!(bin.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&bin).unwrap().permissions().mode();
+            assert_ne!(mode & 0o111, 0, "copied CLI is not executable");
+        }
+        let manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dest.path().join(MANIFEST_PATH)).unwrap())
+                .unwrap();
+        assert_eq!(manifest["cli"], true);
+
+        // --check accepts the install and notices the missing binary.
+        let check = install(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                ..opts.clone()
+            },
+        )
+        .unwrap();
+        assert!(check.ok(), "{:?}", check.missing);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(&bin).unwrap().permissions();
+            permissions.set_mode(0o644);
+            fs::set_permissions(&bin, permissions).unwrap();
+            let check = install(
+                &fixture.project,
+                &InstallOptions {
+                    check: true,
+                    ..opts.clone()
+                },
+            )
+            .unwrap();
+            assert!(!check.ok());
+            assert!(
+                check
+                    .conflicts
+                    .iter()
+                    .any(|path| path.contains("not executable"))
+            );
+            set_executable(&bin).unwrap();
+        }
+
+        fs::remove_file(&bin).unwrap();
+        let check = install(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                ..opts
+            },
+        )
+        .unwrap();
+        assert!(!check.ok());
+        assert!(check.missing.iter().any(|path| path.contains("ruststack")));
     }
 }

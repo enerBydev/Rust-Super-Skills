@@ -8,6 +8,7 @@ use ruststack::index;
 use ruststack::install::{self, InstallOptions, Target};
 use ruststack::lint;
 use ruststack::metrics::MetricsRecorder;
+use ruststack::notice;
 use ruststack::observability;
 use ruststack::project::Project;
 use ruststack::route;
@@ -65,6 +66,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             offline,
             allow_partial,
             report,
+            prune,
         } => {
             let options = FetchOptions {
                 sources: source.clone(),
@@ -72,6 +74,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 offline: *offline,
                 allow_partial: *allow_partial,
                 report: report.clone(),
+                prune: *prune,
             };
             let report = fetch::run(project, &options, &UreqTransport::default(), metrics)?;
             if cli.json {
@@ -106,12 +109,28 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 Ok(0)
             }
         }
+        Command::Notice { check } => {
+            let report = if *check {
+                notice::check(project)?
+            } else {
+                notice::write(project)?
+            };
+            metrics.incr("sources_noticed", report.sources as u64);
+            metrics.incr("notice_stale", u64::from(!report.up_to_date));
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", notice::render_human(&report));
+            }
+            Ok(if *check && !report.up_to_date { 1 } else { 0 })
+        }
         Command::Install {
             target,
             dest,
             force,
             check,
             with_references,
+            with_cli,
         } => {
             let targets = Target::expand(target)?;
             let options = InstallOptions {
@@ -120,6 +139,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 force: *force,
                 check: *check,
                 with_references: *with_references,
+                with_cli: *with_cli,
             };
             let report = install::install(project, &options)?;
             metrics.incr("files_written", report.written.len() as u64);

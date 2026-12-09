@@ -172,6 +172,8 @@ priority = 1
 tags = ["dioxus", "ui", "fullstack", "wasm"]
 enabled = true
 # Same version note as dioxus-docs: bump the path when dioxus-crate moves line.
+# llms-full.txt is ~1.9 MB, so it gets a 4 MB budget instead of the global 2 MB.
+max_file_bytes = 4000000
 fetch = { mode = "http", url = "https://dioxuslabs.com/learn/0.7/llms-full.txt", dest = "llms-full.txt" }
 
 [[source]]
