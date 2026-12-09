@@ -51,6 +51,13 @@ jobs:
       - name: Golden evals
         run: cargo run -q -p ruststack -- eval
 
+      # actions/checkout leaves submodules empty, so without this the lint
+      # step silently skips the Markdown authored in docs/public. Only the
+      # public submodule is fetched: docs/internal is private and CI has no
+      # credentials for it (lint skips it when absent).
+      - name: Initialize public docs submodule
+        run: git submodule update --init docs/public
+
       - name: Lint authored Markdown
         run: cargo run -q -p ruststack -- lint
 
