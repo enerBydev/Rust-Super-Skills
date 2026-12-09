@@ -3,13 +3,16 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use walkdir::WalkDir;
 
 use crate::project::Project;
+
+/// Machine-readable record of what was installed.
+const MANIFEST_PATH: &str = ".rust-super-skills/manifest.json";
 
 /// Supported agent layouts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,11 +106,34 @@ pub struct InstallReport {
     pub unchanged: Vec<String>,
     pub missing: Vec<String>,
     pub conflicts: Vec<String>,
+    /// Extra guidance for conflicts the user can resolve by changing flags.
+    pub hints: Vec<String>,
 }
 
 impl InstallReport {
     pub fn ok(&self) -> bool {
         self.conflicts.is_empty() && self.missing.is_empty()
+    }
+
+    /// When the manifest is the file in conflict, the drift is often just a
+    /// mismatched `--with-references`; point at the flag that reconciles it.
+    fn note_references_hint(&mut self, relative: &Path, existing: &[u8], with_references: bool) {
+        if relative != Path::new(MANIFEST_PATH) {
+            return;
+        }
+        let installed = serde_json::from_slice::<serde_json::Value>(existing)
+            .ok()
+            .and_then(|manifest| manifest.get("references").and_then(|value| value.as_bool()));
+        let hint = match installed {
+            Some(true) if !with_references => {
+                "installed with references: re-run with --with-references"
+            }
+            Some(false) if with_references => {
+                "installed without references: re-run without --with-references"
+            }
+            _ => return,
+        };
+        self.hints.push(format!("{MANIFEST_PATH}: {hint}"));
     }
 }
 
@@ -138,12 +164,14 @@ pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallRep
                 report.unchanged.push(display);
                 continue;
             }
-            Some(_) if options.check => {
+            Some(existing) if options.check => {
                 report.conflicts.push(display);
+                report.note_references_hint(&relative, &existing, options.with_references);
                 continue;
             }
-            Some(_) if !options.force => {
+            Some(existing) if !options.force => {
                 report.conflicts.push(display);
+                report.note_references_hint(&relative, &existing, options.with_references);
                 continue;
             }
             None if options.check => {
@@ -200,10 +228,7 @@ fn plan(project: &Project, options: &InstallOptions) -> Result<BTreeMap<PathBuf,
     });
     let mut manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
     manifest_bytes.push(b'\n');
-    actions.insert(
-        PathBuf::from(".rust-super-skills/manifest.json"),
-        manifest_bytes,
-    );
+    actions.insert(PathBuf::from(MANIFEST_PATH), manifest_bytes);
 
     for target in &options.targets {
         if let Some(skills_root) = skills_root(*target) {
@@ -336,6 +361,9 @@ pub fn render_human(report: &InstallReport) -> String {
     );
     for conflict in &report.conflicts {
         out.push_str(&format!("  [conflict] {conflict}\n"));
+    }
+    for hint in &report.hints {
+        out.push_str(&format!("  [hint]     {hint}\n"));
     }
     for missing in &report.missing {
         out.push_str(&format!("  [missing]  {missing}\n"));
@@ -500,5 +528,61 @@ mod tests {
         opts.with_references = true;
         install(&fixture.project, &opts).unwrap();
         assert!(dest.path().join("references/core/demo/doc.md").is_file());
+    }
+
+    #[test]
+    fn check_hints_when_references_flag_mismatches_manifest() {
+        let fixture = project_with_sources(Vec::new());
+        let references = fixture.project.references_dir().join("core/demo");
+        fs::create_dir_all(&references).unwrap();
+        fs::write(references.join("doc.md"), "hello").unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Codex], false, true);
+        opts.dest = dest.path().to_path_buf();
+        opts.with_references = true;
+        install(&fixture.project, &opts).unwrap();
+
+        // Installed with references, checked without: suggest adding the flag.
+        let check = install(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                with_references: false,
+                ..opts.clone()
+            },
+        )
+        .unwrap();
+        assert!(!check.ok());
+        assert_eq!(
+            check.conflicts,
+            vec![".rust-super-skills/manifest.json".to_string()]
+        );
+        assert_eq!(check.hints.len(), 1);
+        assert!(check.hints[0].contains("re-run with --with-references"));
+        assert!(render_human(&check).contains("[hint]"));
+
+        // Installed without references, checked with: suggest dropping the flag.
+        let mut plain = opts;
+        plain.with_references = false;
+        install(&fixture.project, &plain).unwrap();
+        let check = install(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                with_references: true,
+                ..plain
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            check.conflicts,
+            vec![".rust-super-skills/manifest.json".to_string()]
+        );
+        assert!(
+            check
+                .hints
+                .iter()
+                .any(|hint| hint.contains("re-run without --with-references"))
+        );
     }
 }
