@@ -45,6 +45,9 @@ jobs:
       - name: Index is up to date
         run: cargo run -q -p ruststack -- index --check
 
+      - name: Notice is up to date
+        run: cargo run -q -p ruststack -- notice --check
+
       - name: Snapshot integrity
         run: cargo run -q -p ruststack -- verify
 
