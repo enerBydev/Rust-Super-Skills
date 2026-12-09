@@ -66,6 +66,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             offline,
             allow_partial,
             report,
+            prune,
         } => {
             let options = FetchOptions {
                 sources: source.clone(),
@@ -73,6 +74,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 offline: *offline,
                 allow_partial: *allow_partial,
                 report: report.clone(),
+                prune: *prune,
             };
             let report = fetch::run(project, &options, &UreqTransport::default(), metrics)?;
             if cli.json {

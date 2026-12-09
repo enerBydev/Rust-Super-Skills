@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `fetch --prune`: after ingestion, removes `references/<domain>/<id>` trees
+  and lockfile entries for sources that are no longer declared in
+  `sources.toml` or are disabled. `--dry-run` reports what would be pruned
+  without deleting anything; the fetch report gains a `pruned` list.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

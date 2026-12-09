@@ -198,3 +198,45 @@ fn validate_fails_on_a_broken_pack() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("router name must be"), "{stdout}");
 }
+
+/// A pack with one stale source tree and lock entry, but no declared sources.
+fn pack_with_stale_source() -> tempfile::TempDir {
+    let pack = test_pack();
+    std::fs::create_dir_all(pack.path().join("references/core/gone")).unwrap();
+    std::fs::write(pack.path().join("references/core/gone/x.md"), "x").unwrap();
+    std::fs::create_dir_all(pack.path().join(".ruststack")).unwrap();
+    std::fs::write(
+        pack.path().join(".ruststack/lock.json"),
+        r#"{"version":1,"sources":{"gone":{"fetched_at":"2026-01-01T00:00:00Z","hash":"h","files":1,"bytes":1}}}"#,
+    )
+    .unwrap();
+    pack
+}
+
+#[test]
+fn fetch_prune_removes_stale_sources_and_lock_entries() {
+    let pack = pack_with_stale_source();
+    let output = run(pack.path(), &["fetch", "--prune"]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!pack.path().join("references/core/gone").exists());
+    let lock = std::fs::read_to_string(pack.path().join(".ruststack/lock.json")).unwrap();
+    assert!(!lock.contains("gone"), "{lock}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("prune: gone"), "{stdout}");
+}
+
+#[test]
+fn fetch_prune_dry_run_reports_without_deleting() {
+    let pack = pack_with_stale_source();
+    let output = run(pack.path(), &["fetch", "--prune", "--dry-run"]);
+    assert!(output.status.success());
+    assert!(pack.path().join("references/core/gone/x.md").is_file());
+    let lock = std::fs::read_to_string(pack.path().join(".ruststack/lock.json")).unwrap();
+    assert!(lock.contains("gone"), "{lock}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("prune: gone"), "{stdout}");
+}

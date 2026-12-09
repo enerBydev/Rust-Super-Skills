@@ -46,6 +46,10 @@ pub enum Command {
         /// Append a Markdown summary to this file (SYNC_LOG.md in CI).
         #[arg(long)]
         report: Option<PathBuf>,
+        /// Remove references trees and lock entries for sources that are no
+        /// longer declared in sources.toml or are disabled.
+        #[arg(long)]
+        prune: bool,
     },
 
     /// Generate or verify references/INDEX.md and llms.txt.
