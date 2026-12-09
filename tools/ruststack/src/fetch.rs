@@ -459,6 +459,26 @@ pub fn append_report(path: &Path, report: &FetchReport) -> Result<()> {
         .with_context(|| format!("appending sync log {}", path.display()))
 }
 
+/// Effective per-file byte cap: the source override, else the pack setting.
+fn effective_max_file_bytes(source: &Source, project: &Project) -> u64 {
+    source
+        .max_file_bytes
+        .unwrap_or(project.sources.settings.max_file_bytes)
+}
+
+/// Warn when a kept file is close to the cap (strictly above 90% of it).
+fn warn_if_near_max_file_bytes(source: &Source, path: &str, bytes: u64, limit: u64) {
+    if u128::from(bytes) * 10 > u128::from(limit) * 9 {
+        tracing::warn!(
+            source = %source.id,
+            path,
+            bytes,
+            limit,
+            "file is above 90% of max_file_bytes"
+        );
+    }
+}
+
 fn fetch_raw_git(
     project: &Project,
     source: &Source,
@@ -546,14 +566,16 @@ fn fetch_raw_git(
     reset_dir(&staging)?;
 
     let mut oversized = 0u64;
+    let limit = effective_max_file_bytes(source, project);
     for file in matches {
         let relative = file.strip_prefix(&cache)?.to_path_buf();
         let metadata = fs::metadata(&file)?;
-        if metadata.len() > project.sources.settings.max_file_bytes {
+        if metadata.len() > limit {
             oversized += 1;
-            tracing::warn!(path = %relative.display(), bytes = metadata.len(), "skipping oversized file");
+            tracing::warn!(path = %relative.display(), bytes = metadata.len(), limit, "skipping oversized file");
             continue;
         }
+        warn_if_near_max_file_bytes(source, &relative.to_string_lossy(), metadata.len(), limit);
         let data = fs::read(&file)?;
         let destination = staging.join(&relative);
         if let Some(parent) = destination.parent() {
@@ -597,14 +619,16 @@ fn fetch_http(
     } else {
         transport.get(url)?
     };
-    if bytes.len() as u64 > project.sources.settings.max_file_bytes {
+    let limit = effective_max_file_bytes(source, project);
+    if bytes.len() as u64 > limit {
         bail!(
             "{} is {} bytes, above max_file_bytes ({})",
             url,
             bytes.len(),
-            project.sources.settings.max_file_bytes
+            limit
         );
     }
+    warn_if_near_max_file_bytes(source, url, bytes.len() as u64, limit);
     if !offline {
         write_atomic(&dest_root, &source.id, dest_file, &bytes)?;
     }
@@ -635,9 +659,14 @@ fn fetch_crates_api(
     } else {
         transport.get(&format!("https://crates.io/api/v1/crates/{krate}"))?
     };
-    if bytes.len() as u64 > project.sources.settings.max_file_bytes {
-        bail!("crates.io response for `{krate}` exceeds max_file_bytes");
+    let limit = effective_max_file_bytes(source, project);
+    if bytes.len() as u64 > limit {
+        bail!(
+            "crates.io response for `{krate}` is {} bytes, above max_file_bytes ({limit})",
+            bytes.len()
+        );
     }
+    warn_if_near_max_file_bytes(source, krate, bytes.len() as u64, limit);
     let value: serde_json::Value = serde_json::from_slice(&bytes)
         .with_context(|| format!("parsing crates.io JSON for `{krate}`"))?;
     let version = value
@@ -775,6 +804,7 @@ mod tests {
             priority: 1,
             tags: Vec::new(),
             enabled: true,
+            max_file_bytes: None,
             fetch,
         }
     }
@@ -1034,6 +1064,74 @@ mod tests {
                 .references_dir()
                 .join("core/demo/src/b.txt")
                 .exists()
+        );
+    }
+
+    #[test]
+    fn per_source_max_file_bytes_override_rejects_large_file() {
+        let mut source = http_source("demo");
+        source.max_file_bytes = Some(4);
+        let fixture = project_with_sources(vec![source]);
+        let transport = FakeTransport {
+            body: b"12345".to_vec(),
+        };
+        let mut metrics = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut metrics,
+        )
+        .unwrap();
+        assert_eq!(report.failures(), 1);
+        let message = report.outcomes[0].message.as_deref().unwrap();
+        assert!(message.contains("max_file_bytes"), "{message}");
+        assert!(
+            !fixture
+                .project
+                .references_dir()
+                .join("core/demo/x.md")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn raw_git_honours_per_source_max_file_bytes_override() {
+        let mut source = source_with(
+            FetchSpec::RawGit {
+                repo: "https://example.com/repo.git".to_string(),
+                include: vec!["*.md".to_string()],
+                branch: None,
+            },
+            "core",
+        );
+        source.max_file_bytes = Some(4);
+        let fixture = project_with_sources(vec![source]);
+        // Seed the clone cache so offline mode reads it without git.
+        let cache = fixture
+            .project
+            .path(&fixture.project.sources.settings.cache_dir)
+            .join("git/demo");
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("small.md"), "ok").unwrap();
+        fs::write(cache.join("big.md"), "too big").unwrap();
+        let transport = FakeTransport { body: Vec::new() };
+        let options = FetchOptions {
+            offline: true,
+            ..FetchOptions::default()
+        };
+        let mut metrics = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut metrics).unwrap();
+        assert_eq!(report.failures(), 0, "{report:?}");
+        let stored = fixture.project.references_dir().join("core/demo");
+        assert!(stored.join("small.md").is_file());
+        assert!(!stored.join("big.md").exists());
+        assert!(
+            report.outcomes[0]
+                .message
+                .as_deref()
+                .unwrap()
+                .contains("oversized")
         );
     }
 }

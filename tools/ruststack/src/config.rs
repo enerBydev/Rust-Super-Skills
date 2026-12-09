@@ -87,6 +87,12 @@ impl SourcesFile {
             if source.url.trim().is_empty() {
                 errors.push(format!("source `{}`: url is required", source.id));
             }
+            if source.max_file_bytes == Some(0) {
+                errors.push(format!(
+                    "source `{}`: max_file_bytes must be greater than zero",
+                    source.id
+                ));
+            }
             match &source.fetch {
                 FetchSpec::RawGit { repo, include, .. } => {
                     if repo.trim().is_empty() {
@@ -169,6 +175,10 @@ pub struct Source {
     pub tags: Vec<String>,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// Per-source cap on any fetched file. `None` falls back to
+    /// `settings.max_file_bytes`.
+    #[serde(default)]
+    pub max_file_bytes: Option<u64>,
     pub fetch: FetchSpec,
 }
 
@@ -257,8 +267,50 @@ mod tests {
         assert_eq!(file.sources.len(), 3);
         assert!(file.sources[0].enabled);
         assert_eq!(file.sources[0].priority, 3);
+        assert!(file.sources[0].max_file_bytes.is_none());
         assert_eq!(file.sources[1].fetch.mode(), "http");
         assert!(file.validate().is_empty(), "{:?}", file.validate());
+    }
+
+    #[test]
+    fn parses_per_source_max_file_bytes_override() {
+        let file = parse(
+            r#"
+            [[source]]
+            id = "big"
+            name = "Big"
+            kind = "docs"
+            domain = "ui"
+            url = "https://example.com"
+            license = "MIT"
+            max_file_bytes = 4_000_000
+            fetch = { mode = "http", url = "https://example.com/llms-full.txt", dest = "llms-full.txt" }
+            "#,
+        );
+        assert_eq!(file.sources[0].max_file_bytes, Some(4_000_000));
+        assert!(file.validate().is_empty(), "{:?}", file.validate());
+    }
+
+    #[test]
+    fn validate_rejects_zero_max_file_bytes() {
+        let file = parse(
+            r#"
+            [[source]]
+            id = "bad"
+            name = "Bad"
+            kind = "docs"
+            domain = "core"
+            url = "https://example.com"
+            license = "MIT"
+            max_file_bytes = 0
+            fetch = { mode = "http", url = "https://example.com/x.txt", dest = "x.txt" }
+            "#,
+        );
+        let errors = file.validate();
+        assert!(
+            errors.iter().any(|e| e.contains("max_file_bytes")),
+            "{errors:?}"
+        );
     }
 
     #[test]

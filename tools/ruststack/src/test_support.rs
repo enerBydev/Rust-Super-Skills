@@ -88,6 +88,7 @@ pub fn http_source(id: &str) -> Source {
         priority: 1,
         tags: Vec::new(),
         enabled: true,
+        max_file_bytes: None,
         fetch: FetchSpec::Http {
             url: "https://example.com/x.md".to_string(),
             dest: "x.md".to_string(),
