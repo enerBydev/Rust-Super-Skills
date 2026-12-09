@@ -182,7 +182,6 @@ pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallRep
         };
         match existing {
             Some(existing) if existing == bytes => {
-                #[cfg(unix)]
                 if options.check && relative == cli_bin && !is_executable(&path) {
                     report.conflicts.push(format!("{display} (not executable)"));
                     continue;
