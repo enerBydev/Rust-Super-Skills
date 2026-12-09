@@ -140,6 +140,12 @@ pub fn validate(project: &Project) -> Result<ValidateReport> {
                     .push("evals/golden.toml has no cases".to_string());
             }
             for case in cases {
+                if !case.has_expectations() {
+                    report.errors.push(format!(
+                        "evals/golden.toml: case `{}` declares no expectations",
+                        case.id
+                    ));
+                }
                 if !skill_names.contains(&case.skill) {
                     report.errors.push(format!(
                         "evals/golden.toml: case `{}` references unknown skill `{}`",
