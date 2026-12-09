@@ -1,0 +1,13 @@
+# Reviewed exceptions for `ruststack scan`.
+#
+# Each entry waives one exact finding. `path` is the project-relative path as
+# printed by the scanner (for example "references/core/rust-book/src/x.md"),
+# `pattern` is the exact marker string, and `reason` explains why the finding
+# is acceptable. Waived findings are reported separately and never fail
+# `scan --strict`.
+#
+# Example:
+# [[waiver]]
+# path = "references/core/example/doc.md"
+# pattern = "system prompt"
+# reason = "Quoted in a tutorial about prompt-injection defenses."
