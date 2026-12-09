@@ -98,6 +98,69 @@ fn install_into_explicit_destination() {
 }
 
 #[test]
+fn install_with_cli_ships_the_real_binary() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    let dest_arg = dest.path().to_str().unwrap();
+    let args = [
+        "install",
+        "--target",
+        "codex",
+        "--dest",
+        dest_arg,
+        "--with-cli",
+    ];
+    let output = run(&root, &args);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let bin = dest
+        .path()
+        .join(".rust-super-skills/bin")
+        .join(format!("ruststack{}", std::env::consts::EXE_SUFFIX));
+    assert!(bin.is_file(), "missing {}", bin.display());
+    assert_eq!(
+        std::fs::read(&bin).unwrap(),
+        std::fs::read(env!("CARGO_BIN_EXE_ruststack")).unwrap(),
+        "copied CLI differs from the real binary"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&bin).unwrap().permissions().mode();
+        assert_ne!(mode & 0o111, 0, "copied CLI is not executable");
+    }
+
+    let manifest: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dest.path().join(".rust-super-skills/manifest.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest["cli"], true);
+
+    let check = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "codex",
+            "--dest",
+            dest_arg,
+            "--with-cli",
+            "--check",
+        ],
+    );
+    assert!(
+        check.status.success(),
+        "check failed: {}{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
 fn eval_and_index_check_pass_on_the_real_pack() {
     let root = workspace_root();
     assert!(run(&root, &["eval"]).status.success());
