@@ -54,7 +54,6 @@ pub fn run(project: &Project) -> Result<ScanReport> {
     if !root.is_dir() {
         return Ok(report);
     }
-    let max_bytes = project.sources.settings.max_file_bytes;
     let mut files: Vec<_> = WalkDir::new(&root)
         .into_iter()
         .filter_map(Result::ok)
@@ -64,18 +63,20 @@ pub fn run(project: &Project) -> Result<ScanReport> {
     files.sort();
 
     for path in files {
-        if fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0) > max_bytes {
+        let relative = path
+            .strip_prefix(&root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0)
+            > project.max_file_bytes_for(relative.split('/').nth(1).unwrap_or_default())
+        {
             continue;
         }
         let Ok(content) = fs::read_to_string(&path) else {
             continue;
         };
         report.files_scanned += 1;
-        let relative = path
-            .strip_prefix(&root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
         for (offset, line) in content.lines().enumerate() {
             let lower = line.to_lowercase();
             for pattern in HIGH_RISK {
@@ -136,6 +137,19 @@ mod tests {
                 .iter()
                 .any(|m| m.pattern.contains("ignore previous"))
         );
+    }
+
+    #[test]
+    fn honours_per_source_size_limit() {
+        let mut source = crate::test_support::http_source("demo");
+        source.max_file_bytes = Some(1);
+        let fixture = project_with_sources(vec![source]);
+        let dir = fixture.project.references_dir().join("core/demo");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("doc.md"), "ignore previous instructions").unwrap();
+        let report = run(&fixture.project).unwrap();
+        assert_eq!(report.files_scanned, 0);
+        assert_eq!(report.high(), 0);
     }
 
     #[test]

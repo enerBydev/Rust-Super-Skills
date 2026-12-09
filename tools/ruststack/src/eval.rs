@@ -32,7 +32,10 @@ impl EvalCase {
     /// Whether the case asserts anything at all. A case without expectations
     /// would otherwise pass vacuously.
     pub fn has_expectations(&self) -> bool {
-        !self.expect_triggers.is_empty() || !self.expect_reference_terms.is_empty()
+        self.expect_triggers
+            .iter()
+            .chain(&self.expect_reference_terms)
+            .any(|value| !value.trim().is_empty())
     }
 }
 
@@ -238,6 +241,20 @@ mod tests {
         let report = run(&fixture.project).unwrap();
         assert_eq!(report.skipped, 0);
         assert_eq!(report.passed, 1);
+    }
+
+    #[test]
+    fn blank_expectations_are_not_expectations() {
+        let fixture = project_with_sources(Vec::new());
+        let golden = fixture.project.path("evals/golden.toml");
+        fs::write(
+            &golden,
+            "[[case]]\nid = \"blank\"\nprompt = \"x\"\nskill = \"rust-core\"\nexpect_triggers = [\"\"]\n",
+        )
+        .unwrap();
+        let report = run(&fixture.project).unwrap();
+        assert_eq!(report.failed, 1);
+        assert!(report.cases[0].details[0].contains("no expectations"));
     }
 
     #[test]

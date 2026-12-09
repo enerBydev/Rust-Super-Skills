@@ -62,6 +62,14 @@ impl Project {
     pub fn router_path(&self) -> PathBuf {
         self.root.join("SKILL.md")
     }
+
+    /// Per-file byte cap for a source: its override or the pack setting.
+    pub fn max_file_bytes_for(&self, source_id: &str) -> u64 {
+        self.sources
+            .source(source_id)
+            .and_then(|source| source.max_file_bytes)
+            .unwrap_or(self.sources.settings.max_file_bytes)
+    }
 }
 
 fn find_root(start: &Path) -> Option<PathBuf> {
