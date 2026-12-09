@@ -498,7 +498,16 @@ fn fetch_raw_git(
         if let Some(parent) = cache.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut args = vec!["clone".to_string(), "--depth".to_string(), "1".to_string()];
+        // `--filter=blob:none --sparse` downloads commits and trees but skips
+        // blobs until the sparse patterns below ask for them. Servers without
+        // filter support warn and clone everything, which still works.
+        let mut args = vec![
+            "clone".to_string(),
+            "--depth".to_string(),
+            "1".to_string(),
+            "--filter=blob:none".to_string(),
+            "--sparse".to_string(),
+        ];
         if let Some(branch) = branch {
             args.push("--branch".to_string());
             args.push(branch.to_string());
@@ -509,6 +518,7 @@ fn fetch_raw_git(
             fs::remove_dir_all(&cache).ok();
             return Err(err);
         }
+        set_sparse_checkout(&cache, include)?;
     } else if !offline {
         let cache_arg = cache.to_string_lossy().into_owned();
         run_git(&[
@@ -521,11 +531,22 @@ fn fetch_raw_git(
         ])?;
         run_git(&[
             "-C".to_string(),
-            cache_arg,
+            cache_arg.clone(),
             "reset".to_string(),
             "--hard".to_string(),
             "FETCH_HEAD".to_string(),
         ])?;
+        if cache.join(".git/info/sparse-checkout").exists() {
+            run_git(&[
+                "-C".to_string(),
+                cache_arg,
+                "sparse-checkout".to_string(),
+                "reapply".to_string(),
+            ])?;
+        } else {
+            // Cache cloned before sparse checkout was introduced.
+            set_sparse_checkout(&cache, include)?;
+        }
     }
 
     let mut builder = GlobSetBuilder::new();
@@ -598,6 +619,24 @@ fn fetch_raw_git(
         crate_version: None,
         message: (oversized > 0).then(|| format!("{oversized} oversized file(s) skipped")),
     })
+}
+
+/// Materialize only the paths matching `include` in the cached clone.
+/// `--no-cone` keeps the globs as-is instead of reinterpreting them as
+/// directories, so a pattern like `src/*.md` stays a file pattern.
+fn set_sparse_checkout(cache: &Path, include: &[String]) -> Result<()> {
+    if include.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec![
+        "-C".to_string(),
+        cache.to_string_lossy().into_owned(),
+        "sparse-checkout".to_string(),
+        "set".to_string(),
+        "--no-cone".to_string(),
+    ];
+    args.extend(include.iter().cloned());
+    run_git(&args)
 }
 
 fn fetch_http(
@@ -1064,6 +1103,147 @@ mod tests {
                 .references_dir()
                 .join("core/demo/src/b.txt")
                 .exists()
+        );
+    }
+
+    fn git(repo: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .current_dir(repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn commit_files(repo: &Path, files: &[(&str, &str)], message: &str) {
+        for (path, contents) in files {
+            let path = repo.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+        git(repo, &["add", "."]);
+        git(
+            repo,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-m",
+                message,
+            ],
+        );
+    }
+
+    #[test]
+    fn raw_git_sparse_checkout_leaves_excluded_files_unmaterialized() {
+        let repo = tempfile::tempdir().unwrap();
+        git(repo.path(), &["init"]);
+        commit_files(
+            repo.path(),
+            &[
+                ("src/a.md", "# A"),
+                ("src/b.txt", "B"),
+                ("notes/c.md", "# C"),
+            ],
+            "init",
+        );
+        let source = source_with(
+            FetchSpec::RawGit {
+                repo: file_url(repo.path()),
+                include: vec!["src/*.md".to_string()],
+                branch: None,
+            },
+            "core",
+        );
+        let fixture = project_with_sources(vec![source]);
+        let transport = FakeTransport { body: Vec::new() };
+        let mut metrics = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut metrics,
+        )
+        .unwrap();
+        assert_eq!(report.failures(), 0, "{report:?}");
+
+        let cache = fixture
+            .project
+            .path(&fixture.project.sources.settings.cache_dir)
+            .join("git/demo");
+        assert!(cache.join(".git/info/sparse-checkout").is_file());
+        assert!(cache.join("src/a.md").is_file());
+        // Excluded paths must not be materialized in the checkout at all,
+        // not merely skipped when copying to references/.
+        assert!(!cache.join("src/b.txt").exists());
+        assert!(!cache.join("notes").exists());
+
+        let stored = fixture.project.references_dir().join("core/demo");
+        assert!(stored.join("src/a.md").is_file());
+        assert!(!stored.join("src/b.txt").exists());
+    }
+
+    #[test]
+    fn raw_git_update_reapplies_sparse_checkout() {
+        let repo = tempfile::tempdir().unwrap();
+        git(repo.path(), &["init"]);
+        commit_files(
+            repo.path(),
+            &[("src/a.md", "# A"), ("src/b.txt", "B")],
+            "init",
+        );
+        let source = source_with(
+            FetchSpec::RawGit {
+                repo: file_url(repo.path()),
+                include: vec!["src/*.md".to_string()],
+                branch: None,
+            },
+            "core",
+        );
+        let fixture = project_with_sources(vec![source]);
+        let transport = FakeTransport { body: Vec::new() };
+        let mut first = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut first,
+        )
+        .unwrap();
+
+        commit_files(
+            repo.path(),
+            &[("src/new.md", "# New"), ("src/new.txt", "N")],
+            "more",
+        );
+        let mut second = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut second,
+        )
+        .unwrap();
+        assert_eq!(report.failures(), 0, "{report:?}");
+
+        let cache = fixture
+            .project
+            .path(&fixture.project.sources.settings.cache_dir)
+            .join("git/demo");
+        assert!(cache.join("src/new.md").is_file());
+        assert!(!cache.join("src/new.txt").exists());
+        assert!(
+            fixture
+                .project
+                .references_dir()
+                .join("core/demo/src/new.md")
+                .is_file()
         );
     }
 
