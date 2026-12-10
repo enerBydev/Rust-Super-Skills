@@ -20,6 +20,16 @@ content keeps the license of its origin.
 Content ingested from anyhow documentation keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
 
+### `api-guidelines`
+
+- Name: The Rust API Guidelines
+- Upstream: https://rust-lang.github.io/api-guidelines/
+- License: MIT OR Apache-2.0
+- Fetched: 2026-12-10T08:17:07Z
+
+Content ingested from The Rust API Guidelines keeps its origin license (MIT OR Apache-2.0); see the
+upstream URL for the original terms.
+
 ### `async-book`
 
 - Name: Asynchronous Programming in Rust
@@ -50,6 +60,16 @@ upstream URL for the original terms.
 Content ingested from axum crate version keeps its origin license (MIT); see the
 upstream URL for the original terms.
 
+### `cargo-book`
+
+- Name: The Cargo Book
+- Upstream: https://doc.rust-lang.org/cargo/
+- License: MIT OR Apache-2.0
+- Fetched: 2026-12-10T08:17:12Z
+
+Content ingested from The Cargo Book keeps its origin license (MIT OR Apache-2.0); see the
+upstream URL for the original terms.
+
 ### `clap`
 
 - Name: Clap documentation
@@ -58,6 +78,16 @@ upstream URL for the original terms.
 - Fetched: 2026-12-08T08:13:19Z
 
 Content ingested from Clap documentation keeps its origin license (MIT OR Apache-2.0); see the
+upstream URL for the original terms.
+
+### `clippy-book`
+
+- Name: The Clippy Book
+- Upstream: https://doc.rust-lang.org/clippy/
+- License: MIT OR Apache-2.0
+- Fetched: 2026-12-10T08:17:14Z
+
+Content ingested from The Clippy Book keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
 
 ### `dioxus-crate`
@@ -98,6 +128,16 @@ upstream URL for the original terms.
 - Fetched: 2026-12-08T08:13:13Z
 
 Content ingested from Dioxus repository overview keeps its origin license (MIT OR Apache-2.0); see the
+upstream URL for the original terms.
+
+### `edition-guide`
+
+- Name: The Rust Edition Guide
+- Upstream: https://doc.rust-lang.org/edition-guide/
+- License: MIT OR Apache-2.0
+- Fetched: 2026-12-10T08:17:05Z
+
+Content ingested from The Rust Edition Guide keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
 
 ### `leptos-book`
@@ -160,6 +200,16 @@ upstream URL for the original terms.
 Content ingested from The Rust Reference keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
 
+### `rustc-book`
+
+- Name: The rustc Book
+- Upstream: https://doc.rust-lang.org/rustc/
+- License: MIT OR Apache-2.0
+- Fetched: 2026-12-10T08:17:20Z
+
+Content ingested from The rustc Book keeps its origin license (MIT OR Apache-2.0); see the
+upstream URL for the original terms.
+
 ### `rustonomicon`
 
 - Name: The Rustonomicon (unsafe Rust)
@@ -188,6 +238,16 @@ upstream URL for the original terms.
 - Fetched: 2026-12-08T08:13:10Z
 
 Content ingested from SQLx documentation keeps its origin license (MIT OR Apache-2.0); see the
+upstream URL for the original terms.
+
+### `style-guide`
+
+- Name: The Rust Style Guide
+- Upstream: https://doc.rust-lang.org/style-guide/
+- License: MIT OR Apache-2.0
+- Fetched: 2026-12-10T08:17:24Z
+
+Content ingested from The Rust Style Guide keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
 
 ### `this-week-in-rust`
@@ -228,6 +288,16 @@ upstream URL for the original terms.
 - Fetched: 2026-12-08T08:13:06Z
 
 Content ingested from Tokio tutorial keeps its origin license (MIT); see the
+upstream URL for the original terms.
+
+### `unsafe-code-guidelines`
+
+- Name: The Unsafe Code Guidelines
+- Upstream: https://rust-lang.github.io/unsafe-code-guidelines/
+- License: MIT OR Apache-2.0
+- Fetched: 2026-12-10T08:17:08Z
+
+Content ingested from The Unsafe Code Guidelines keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
 
 ### `wasm-bindgen`
