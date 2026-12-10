@@ -799,7 +799,7 @@ fn fetch_crates_api(
     let value: serde_json::Value = serde_json::from_slice(&payload)
         .with_context(|| format!("parsing crates.io JSON for `{krate}`"))?;
     let (bytes, version) = normalize_crates_api(&value, krate)?;
-    warn_if_near_max_file_bytes(source, krate, bytes.len() as u64, limit);
+    warn_if_near_max_file_bytes(source, krate, payload.len() as u64, limit);
     if !offline {
         write_atomic(&dest_root, &source.id, "crate.json", &bytes)?;
     }
