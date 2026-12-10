@@ -23,10 +23,10 @@
       "crate_version": null
     },
     "axum-crate": {
-      "fetched_at": "2026-12-08T08:13:25Z",
-      "hash": "b3c18ab11262c5a5e6aecf11062991039ea4445b30c66769f7d3c84b9a73ca67",
+      "fetched_at": "2026-12-10T04:45:19Z",
+      "hash": "e744d5f8252c5ec102ae25795c1935fb7f80ace469ea08e5be4f3004994c4e5e",
       "files": 1,
-      "bytes": 194391,
+      "bytes": 101,
       "crate_version": "0.8.9"
     },
     "clap": {
@@ -37,10 +37,10 @@
       "crate_version": null
     },
     "dioxus-crate": {
-      "fetched_at": "2026-12-08T08:13:24Z",
-      "hash": "6640848af286166dfc7efbbd09763dbc6ac36404aa1803cd200dd72c20794903",
+      "fetched_at": "2026-12-10T04:45:19Z",
+      "hash": "26e4a66fd9f5680989f4011dd560a40f725da74bc7e8ba666d61f4258d28bde1",
       "files": 1,
-      "bytes": 162621,
+      "bytes": 112,
       "crate_version": "0.7.10"
     },
     "dioxus-docs": {
@@ -142,10 +142,10 @@
       "crate_version": null
     },
     "tokio-crate": {
-      "fetched_at": "2026-12-08T08:13:25Z",
-      "hash": "5e78a8ee0cf06b1984d49f215113b8a9f70dbe03020c187fed5ad87652b3906b",
+      "fetched_at": "2026-12-10T04:45:20Z",
+      "hash": "15e3273208263751011b7d0dd77f0c9aced9a0af80a0f8887418d16bc1512bd8",
       "files": 1,
-      "bytes": 456170,
+      "bytes": 104,
       "crate_version": "1.54.1"
     },
     "tokio-tutorial": {

@@ -783,32 +783,30 @@ fn fetch_crates_api(
         .join(&source.domain)
         .join(&source.id);
     let destination = dest_root.join("crate.json");
-    let bytes = if offline {
+    let payload = if offline {
         fs::read(&destination)
             .with_context(|| format!("offline mode: no cached file at {}", destination.display()))?
     } else {
         transport.get(&format!("https://crates.io/api/v1/crates/{krate}"))?
     };
     let limit = effective_max_file_bytes(source, project);
-    if bytes.len() as u64 > limit {
+    if payload.len() as u64 > limit {
         bail!(
             "crates.io response for `{krate}` is {} bytes, above max_file_bytes ({limit})",
-            bytes.len()
+            payload.len()
         );
     }
-    warn_if_near_max_file_bytes(source, krate, bytes.len() as u64, limit);
-    let value: serde_json::Value = serde_json::from_slice(&bytes)
+    let value: serde_json::Value = serde_json::from_slice(&payload)
         .with_context(|| format!("parsing crates.io JSON for `{krate}`"))?;
-    let version = value
-        .pointer("/crate/max_stable_version")
-        .and_then(serde_json::Value::as_str)
-        .or_else(|| {
-            value
-                .pointer("/crate/max_version")
-                .and_then(serde_json::Value::as_str)
-        })
-        .map(str::to_string)
-        .with_context(|| format!("crates.io response for `{krate}` has no version field"))?;
+    warn_if_near_max_file_bytes(source, krate, payload.len() as u64, limit);
+    // Offline: hash the bytes actually cached, so the recorded hash matches
+    // what `verify` will read. Online: persist the canonical form.
+    let (bytes, version) = if offline {
+        let version = crates_api_version(&value, krate)?;
+        (payload, version)
+    } else {
+        normalize_crates_api(&value, krate)?
+    };
     if !offline {
         write_atomic(&dest_root, &source.id, "crate.json", &bytes)?;
     }
@@ -819,6 +817,62 @@ fn fetch_crates_api(
         crate_version: Some(version),
         message: None,
     })
+}
+
+/// Reduce a crates.io crate payload to the fields the pipeline cares about.
+///
+/// The raw response carries volatile fields (`downloads`, `crates_cnt`,
+/// `updated_at`, the version id list...) that change even when no version
+/// does; hashing it produced spurious sync PRs. `serde_json::Map` is a
+/// `BTreeMap` by default, so keys come out sorted and the bytes are
+/// deterministic. Returns the canonical bytes (pretty JSON plus a trailing
+/// newline) and the effective crate version (`max_stable_version`, falling
+/// back to `max_version`).
+fn normalize_crates_api(value: &serde_json::Value, krate: &str) -> Result<(Vec<u8>, String)> {
+    let krate_json = value
+        .get("crate")
+        .with_context(|| format!("crates.io response for `{krate}` has no `crate` object"))?;
+    let id = krate_json
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(krate);
+    let max_stable_version = krate_json
+        .get("max_stable_version")
+        .and_then(serde_json::Value::as_str);
+    let max_version = krate_json
+        .get("max_version")
+        .and_then(serde_json::Value::as_str);
+    let version = crates_api_version(value, krate)?;
+    let canonical = serde_json::json!({
+        "crate": {
+            "id": id,
+            "max_stable_version": max_stable_version,
+            "max_version": max_version,
+        }
+    });
+    let mut bytes = serde_json::to_vec_pretty(&canonical)?;
+    bytes.push(b'\n');
+    Ok((bytes, version))
+}
+
+/// Effective crate version: `max_stable_version`, falling back to
+/// `max_version`.
+fn crates_api_version(value: &serde_json::Value, krate: &str) -> Result<String> {
+    let krate_json = value
+        .get("crate")
+        .with_context(|| format!("crates.io response for `{krate}` has no `crate` object"))?;
+    krate_json
+        .get("max_stable_version")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| {
+            krate_json
+                .get("max_version")
+                .and_then(serde_json::Value::as_str)
+        })
+        .map(str::to_string)
+        .with_context(|| {
+            format!("crates.io response for `{krate}` has no max_stable_version or max_version")
+        })
 }
 
 fn write_atomic(dest_root: &Path, id: &str, relative: &str, bytes: &[u8]) -> Result<()> {
@@ -1064,6 +1118,158 @@ mod tests {
             lock.sources.get("demo").unwrap().crate_version.as_deref(),
             Some("0.8.2")
         );
+    }
+
+    #[test]
+    fn crates_api_ignores_volatile_fields_when_hashing() {
+        let source = source_with(
+            FetchSpec::CratesApi {
+                krate: "dioxus".to_string(),
+            },
+            "meta",
+        );
+        let fixture = project_with_sources(vec![source]);
+        let first = FakeTransport {
+            body: br#"{"crate":{"id":"dioxus","max_stable_version":"0.7.10","max_version":"0.8.0","downloads":123,"crates_cnt":45,"updated_at":"2026-01-01T00:00:00Z"}}"#.to_vec(),
+        };
+        let mut first_metrics = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &first,
+            &mut first_metrics,
+        )
+        .unwrap();
+
+        let second = FakeTransport {
+            body: br#"{"crate":{"id":"dioxus","max_stable_version":"0.7.10","max_version":"0.8.0","downloads":999,"crates_cnt":46,"updated_at":"2026-02-02T00:00:00Z"}}"#.to_vec(),
+        };
+        let mut second_metrics = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &second,
+            &mut second_metrics,
+        )
+        .unwrap();
+
+        assert_eq!(report.unchanged(), 1, "{report:?}");
+        let stored = fs::read_to_string(
+            fixture
+                .project
+                .references_dir()
+                .join("meta/demo/crate.json"),
+        )
+        .unwrap();
+        assert!(!stored.contains("downloads"), "{stored}");
+        assert!(!stored.contains("crates_cnt"), "{stored}");
+    }
+
+    #[test]
+    fn crates_api_lock_hash_is_sha256_of_normalized_json() {
+        let source = source_with(
+            FetchSpec::CratesApi {
+                krate: "dioxus".to_string(),
+            },
+            "meta",
+        );
+        let fixture = project_with_sources(vec![source]);
+        let transport = FakeTransport {
+            body: br#"{"crate":{"id":"dioxus","max_stable_version":"0.8.2","max_version":"0.9.0","downloads":7}}"#
+                .to_vec(),
+        };
+        let mut metrics = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut metrics,
+        )
+        .unwrap();
+
+        let expected = "{\n  \"crate\": {\n    \"id\": \"dioxus\",\n    \"max_stable_version\": \"0.8.2\",\n    \"max_version\": \"0.9.0\"\n  }\n}\n";
+        let stored = fs::read(
+            fixture
+                .project
+                .references_dir()
+                .join("meta/demo/crate.json"),
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8(stored.clone()).unwrap(), expected);
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        let entry = lock.sources.get("demo").unwrap();
+        assert_eq!(entry.hash, sha256(expected.as_bytes()));
+        assert_eq!(entry.hash, sha256(&stored));
+        assert_eq!(entry.bytes, stored.len() as u64);
+        assert_eq!(entry.crate_version.as_deref(), Some("0.8.2"));
+    }
+
+    #[test]
+    fn crates_api_without_versions_fails_naming_the_crate() {
+        let source = source_with(
+            FetchSpec::CratesApi {
+                krate: "broken-crate".to_string(),
+            },
+            "meta",
+        );
+        let fixture = project_with_sources(vec![source]);
+        let transport = FakeTransport {
+            body: br#"{"crate":{"id":"broken-crate","downloads":1}}"#.to_vec(),
+        };
+        let mut metrics = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut metrics,
+        )
+        .unwrap();
+
+        assert_eq!(report.failures(), 1);
+        let message = report.outcomes[0].message.as_deref().unwrap();
+        assert!(message.contains("broken-crate"), "{message}");
+        assert!(message.contains("max_stable_version"), "{message}");
+        assert!(
+            !fixture
+                .project
+                .references_dir()
+                .join("meta/demo/crate.json")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn offline_crates_api_hashes_the_cached_bytes() {
+        let source = source_with(
+            FetchSpec::CratesApi {
+                krate: "dioxus".to_string(),
+            },
+            "meta",
+        );
+        let fixture = project_with_sources(vec![source]);
+        let destination = fixture.project.references_dir().join("meta/demo");
+        fs::create_dir_all(&destination).unwrap();
+        let raw = br#"{"crate":{"id":"dioxus","max_stable_version":"0.7.10","max_version":"0.8.0","downloads":1}}"#
+            .to_vec();
+        fs::write(destination.join("crate.json"), &raw).unwrap();
+
+        let transport = FakeTransport { body: Vec::new() };
+        let options = FetchOptions {
+            offline: true,
+            ..FetchOptions::default()
+        };
+        let mut metrics = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut metrics).unwrap();
+        assert_eq!(report.failures(), 0, "{report:?}");
+
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        let entry = lock.sources.get("demo").unwrap();
+        assert_eq!(entry.hash, sha256(&raw));
+        assert_eq!(entry.crate_version.as_deref(), Some("0.7.10"));
+
+        // The recorded hash must agree with what verify reads from disk.
+        let verification = crate::verify::run(&fixture.project, None).unwrap();
+        assert!(verification.ok(), "{:?}", verification.issues);
     }
 
     #[test]

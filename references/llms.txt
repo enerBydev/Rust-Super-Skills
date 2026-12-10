@@ -23,11 +23,11 @@
 
 ## meta
 
-- axum-crate: 1 files (189.8 KiB)
-- dioxus-crate: 1 files (158.8 KiB)
+- axum-crate: 1 files (101 B)
+- dioxus-crate: 1 files (112 B)
 - rust-blog: 1 files (161.5 KiB)
 - this-week-in-rust: 1 files (185.9 KiB)
-- tokio-crate: 1 files (445.5 KiB)
+- tokio-crate: 1 files (104 B)
 
 ## tooling
 

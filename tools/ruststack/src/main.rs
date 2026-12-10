@@ -267,8 +267,14 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             }
             Ok(0)
         }
-        Command::Verify => {
-            let report = verify::run(project)?;
+        Command::Verify { digest } => {
+            // The anchor may come from the flag or, in CI, the environment.
+            let expected = digest
+                .clone()
+                .filter(|value| !value.is_empty())
+                .or_else(|| std::env::var("RUSTSTACK_LOCK_DIGEST").ok())
+                .filter(|value| !value.is_empty());
+            let report = verify::run(project, expected.as_deref())?;
             metrics.incr("sources_verified", report.checked as u64);
             metrics.incr("verify_issues", report.issues.len() as u64);
             if cli.json {
