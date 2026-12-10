@@ -46,6 +46,9 @@ impl VerifyReport {
 /// (`0` = absent, `1` + value = present) to keep `None` distinct from `""`.
 pub fn lock_digest(lock: &LockFile) -> String {
     let mut hasher = Sha256::new();
+    // Cover the schema version too: the digest must represent the whole file.
+    hasher.update(lock.version.to_string().as_bytes());
+    hasher.update([0u8]);
     for (id, entry) in &lock.sources {
         hasher.update(id.as_bytes());
         hasher.update([0u8]);
@@ -230,6 +233,10 @@ mod tests {
         let mut changed_files = base.clone();
         changed_files.sources.get_mut("demo").unwrap().files = 2;
         assert_ne!(lock_digest(&base), lock_digest(&changed_files));
+
+        let mut changed_schema = base.clone();
+        changed_schema.version = 2;
+        assert_ne!(lock_digest(&base), lock_digest(&changed_schema));
     }
 
     #[test]

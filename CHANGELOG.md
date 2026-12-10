@@ -28,6 +28,10 @@ All notable changes to this project are documented here. The format follows
 
 - `install --check` hints at `--with-references` / `--with-cli` when the
   manifest drifts.
+- Canonical crates.io metadata (`id`, `max_stable_version`, `max_version`) so
+  volatile counters no longer create sync PRs.
+- `ruststack verify --digest <hex>` (or `RUSTSTACK_LOCK_DIGEST`) anchors the
+  canonical lockfile digest to an external value; `verify` prints the digest.
 
 ### Added
 
