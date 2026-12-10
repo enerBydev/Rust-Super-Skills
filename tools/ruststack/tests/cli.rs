@@ -162,6 +162,94 @@ fn install_with_cli_ships_the_real_binary() {
 }
 
 #[test]
+fn install_max_bundle_bytes_flag_overrides_the_pack_budget() {
+    let pack = test_pack();
+    std::fs::create_dir_all(pack.path().join("adapters")).unwrap();
+    std::fs::write(
+        pack.path().join("adapters/AGENTS.md"),
+        "# Rust Super Skills\n",
+    )
+    .unwrap();
+    let references = pack.path().join("references/core/demo");
+    std::fs::create_dir_all(&references).unwrap();
+    std::fs::write(references.join("doc.md"), "hello").unwrap();
+
+    // The default 64 MiB budget accepts the snapshot and reports its size.
+    let dest = tempfile::tempdir().unwrap();
+    let dest_arg = dest.path().to_str().unwrap();
+    let output = run(
+        pack.path(),
+        &[
+            "install",
+            "--target",
+            "codex",
+            "--dest",
+            dest_arg,
+            "--with-references",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("[bundle]"), "{stdout}");
+    assert!(stdout.contains("5 bytes"), "{stdout}");
+    assert!(dest.path().join("references/core/demo/doc.md").is_file());
+
+    // A tiny flag budget rejects the install before any write.
+    let rejected = tempfile::tempdir().unwrap();
+    let rejected_arg = rejected.path().to_str().unwrap();
+    let output = run(
+        pack.path(),
+        &[
+            "install",
+            "--target",
+            "codex",
+            "--dest",
+            rejected_arg,
+            "--with-references",
+            "--max-bundle-bytes",
+            "2",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("bundle budget"),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(std::fs::read_dir(rejected.path()).unwrap().count(), 0);
+
+    // The flag also raises a small pack setting.
+    std::fs::write(
+        pack.path().join("sources/sources.toml"),
+        "[settings]\nmax_bundle_bytes = 2\n",
+    )
+    .unwrap();
+    let raised = tempfile::tempdir().unwrap();
+    let output = run(
+        pack.path(),
+        &[
+            "install",
+            "--target",
+            "codex",
+            "--dest",
+            raised.path().to_str().unwrap(),
+            "--with-references",
+            "--max-bundle-bytes",
+            "1024",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn eval_and_index_check_pass_on_the_real_pack() {
     let root = workspace_root();
     assert!(run(&root, &["eval"]).status.success());

@@ -87,6 +87,10 @@ pub enum Command {
         /// `.rust-super-skills/bin/` so agents can search/route without PATH.
         #[arg(long)]
         with_cli: bool,
+        /// Byte budget for the snapshot copied by `--with-references`
+        /// (overrides `settings.max_bundle_bytes`).
+        #[arg(long, value_name = "BYTES")]
+        max_bundle_bytes: Option<u64>,
     },
 
     /// Show freshness and inventory of the knowledge pack.

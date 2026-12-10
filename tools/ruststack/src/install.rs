@@ -97,6 +97,8 @@ pub struct InstallOptions {
     pub check: bool,
     pub with_references: bool,
     pub with_cli: bool,
+    /// Overrides `settings.max_bundle_bytes` for this run.
+    pub max_bundle_bytes: Option<u64>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -109,6 +111,10 @@ pub struct InstallReport {
     pub conflicts: Vec<String>,
     /// Extra guidance for conflicts the user can resolve by changing flags.
     pub hints: Vec<String>,
+    /// Bytes of the references snapshot included in the bundle
+    /// (`--with-references` only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle_bytes: Option<u64>,
 }
 
 impl InstallReport {
@@ -163,9 +169,34 @@ pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallRep
         bail!("no install target selected");
     }
     let plan = plan(project, options)?;
+    // Budget the self-contained bundle before touching the destination: a
+    // rejected install must leave no partial writes behind.
+    let bundle_bytes = if options.with_references {
+        Some(
+            plan.iter()
+                .filter(|(relative, _)| relative.starts_with("references"))
+                .map(|(_, bytes)| bytes.len() as u64)
+                .sum(),
+        )
+    } else {
+        None
+    };
+    if let Some(bytes) = bundle_bytes {
+        let budget = options
+            .max_bundle_bytes
+            .unwrap_or(project.sources.settings.max_bundle_bytes);
+        if bytes > budget {
+            bail!(
+                "references snapshot is {bytes} bytes, over the bundle budget of {budget} \
+                 bytes; raise max_bundle_bytes in sources/sources.toml or pass \
+                 --max-bundle-bytes <bytes>"
+            );
+        }
+    }
     let mut report = InstallReport {
         dest: options.dest.display().to_string(),
         check: options.check,
+        bundle_bytes,
         ..InstallReport::default()
     };
 
@@ -447,6 +478,12 @@ pub fn render_human(report: &InstallReport) -> String {
     for missing in &report.missing {
         out.push_str(&format!("  [missing]  {missing}\n"));
     }
+    if let Some(bytes) = report.bundle_bytes {
+        out.push_str(&format!(
+            "  [bundle]   {bytes} bytes ({:.1} MiB) of references\n",
+            bytes as f64 / (1024.0 * 1024.0)
+        ));
+    }
     out
 }
 
@@ -463,6 +500,7 @@ mod tests {
             check,
             with_references: false,
             with_cli: false,
+            max_bundle_bytes: None,
         }
     }
 
@@ -608,6 +646,90 @@ mod tests {
         opts.with_references = true;
         install(&fixture.project, &opts).unwrap();
         assert!(dest.path().join("references/core/demo/doc.md").is_file());
+    }
+
+    #[test]
+    fn bundle_budget_rejects_oversized_references_before_writing() {
+        let mut fixture = project_with_sources(Vec::new());
+        let references = fixture.project.references_dir().join("core/demo");
+        fs::create_dir_all(&references).unwrap();
+        fs::write(references.join("doc.md"), "hello").unwrap();
+        fixture.project.sources.settings.max_bundle_bytes = 4;
+
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Codex], false, true);
+        opts.dest = dest.path().to_path_buf();
+        opts.with_references = true;
+
+        let err = install(&fixture.project, &opts).unwrap_err().to_string();
+        assert!(err.contains("bundle budget"), "{err}");
+        assert!(err.contains("5 bytes"), "{err}");
+        assert!(err.contains("4 bytes"), "{err}");
+        assert_eq!(
+            fs::read_dir(dest.path()).unwrap().count(),
+            0,
+            "rejected install must not write anything"
+        );
+    }
+
+    #[test]
+    fn bundle_budget_allows_install_and_reports_snapshot_bytes() {
+        let fixture = project_with_sources(Vec::new());
+        let references = fixture.project.references_dir().join("core/demo");
+        fs::create_dir_all(&references).unwrap();
+        fs::write(references.join("doc.md"), "hello").unwrap();
+
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Codex], false, true);
+        opts.dest = dest.path().to_path_buf();
+        opts.with_references = true;
+
+        let report = install(&fixture.project, &opts).unwrap();
+        assert_eq!(report.bundle_bytes, Some(5));
+        assert!(dest.path().join("references/core/demo/doc.md").is_file());
+        let human = render_human(&report);
+        assert!(human.contains("[bundle]"), "{human}");
+        assert!(human.contains("5 bytes"), "{human}");
+
+        // Without references the bundle size is not reported.
+        let plain = install(
+            &fixture.project,
+            &InstallOptions {
+                with_references: false,
+                ..opts
+            },
+        )
+        .unwrap();
+        assert_eq!(plain.bundle_bytes, None);
+        assert!(!render_human(&plain).contains("[bundle]"));
+    }
+
+    #[test]
+    fn bundle_budget_cli_override_wins_over_settings() {
+        let mut fixture = project_with_sources(Vec::new());
+        let references = fixture.project.references_dir().join("core/demo");
+        fs::create_dir_all(&references).unwrap();
+        fs::write(references.join("doc.md"), "hello").unwrap();
+        fixture.project.sources.settings.max_bundle_bytes = 1;
+
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Codex], false, true);
+        opts.dest = dest.path().to_path_buf();
+        opts.with_references = true;
+
+        // The pack setting alone rejects the snapshot.
+        assert!(install(&fixture.project, &opts).is_err());
+
+        // The override raises the budget.
+        opts.max_bundle_bytes = Some(1024);
+        let report = install(&fixture.project, &opts).unwrap();
+        assert_eq!(report.bundle_bytes, Some(5));
+        assert!(dest.path().join("references/core/demo/doc.md").is_file());
+
+        // ...and can lower it again.
+        opts.max_bundle_bytes = Some(2);
+        let err = install(&fixture.project, &opts).unwrap_err().to_string();
+        assert!(err.contains("bundle budget"), "{err}");
     }
 
     #[test]
