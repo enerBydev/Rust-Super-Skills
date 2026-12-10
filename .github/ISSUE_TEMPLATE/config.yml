@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security report
+    url: https://github.com/enerBydev/Rust-Super-Skills/security/advisories/new
+    about: Please report vulnerabilities privately, not as a public issue.
+  - name: Documentation
+    url: https://github.com/enerBydev/Rust-Super-Skills-docs.public
+    about: Architecture, guides and CLI reference.
