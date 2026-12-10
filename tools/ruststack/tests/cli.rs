@@ -240,3 +240,55 @@ fn fetch_prune_dry_run_reports_without_deleting() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("prune: gone"), "{stdout}");
 }
+
+#[test]
+fn verify_digest_anchor_from_flag_and_env() {
+    let pack = test_pack();
+
+    // No anchor: the digest is printed and the command succeeds.
+    let output = run(pack.path(), &["verify"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let digest = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("digest: "))
+        .expect("digest line")
+        .trim()
+        .to_string();
+    assert_eq!(digest.len(), 64);
+
+    // The anchor is compared case-insensitively.
+    let output = run(pack.path(), &["verify", "--digest", &digest.to_uppercase()]);
+    assert!(
+        output.status.success(),
+        "stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+
+    // A stale anchor fails with an issue on the lockfile.
+    let output = run(pack.path(), &["verify", "--digest", "deadbeef"]);
+    assert!(!output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("[issue] lockfile"), "{stdout}");
+    assert!(stdout.contains("MISMATCH"), "{stdout}");
+
+    // The environment variable is the fallback when the flag is absent.
+    let output = Command::new(env!("CARGO_BIN_EXE_ruststack"))
+        .arg("verify")
+        .env("RUSTSTACK_LOCK_DIGEST", &digest)
+        .current_dir(pack.path())
+        .output()
+        .expect("run ruststack");
+    assert!(
+        output.status.success(),
+        "stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+
+    // JSON carries the digest fields too.
+    let output = run(pack.path(), &["--json", "verify"]);
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["digest"].as_str().unwrap(), digest);
+    assert!(value["digest_ok"].as_bool().unwrap());
+    assert!(value["expected_digest"].is_null());
+}

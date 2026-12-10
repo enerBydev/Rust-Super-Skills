@@ -160,7 +160,12 @@ pub enum Command {
     Metrics,
 
     /// Re-hash the knowledge snapshot against the lockfile.
-    Verify,
+    Verify {
+        /// Expected canonical lockfile digest (external anchor). Falls back
+        /// to the RUSTSTACK_LOCK_DIGEST environment variable.
+        #[arg(long)]
+        digest: Option<String>,
+    },
 
     /// Run deterministic golden evaluations.
     Eval,
@@ -184,7 +189,7 @@ impl Command {
             Command::Route { .. } => "route",
             Command::Scan { .. } => "scan",
             Command::Metrics => "metrics",
-            Command::Verify => "verify",
+            Command::Verify { .. } => "verify",
             Command::Eval => "eval",
         }
     }
