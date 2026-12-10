@@ -14,6 +14,7 @@ fn workspace_root() -> PathBuf {
 fn run(cwd: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ruststack"))
         .args(args)
+        .env_remove("RUSTSTACK_LOCK_DIGEST")
         .current_dir(cwd)
         .output()
         .expect("run ruststack")
@@ -283,6 +284,19 @@ fn verify_digest_anchor_from_flag_and_env() {
         output.status.success(),
         "stdout: {}",
         String::from_utf8_lossy(&output.stdout)
+    );
+
+    // An empty flag does not suppress the environment fallback: a stale env
+    // anchor must still fail.
+    let output = Command::new(env!("CARGO_BIN_EXE_ruststack"))
+        .args(["verify", "--digest", ""])
+        .env("RUSTSTACK_LOCK_DIGEST", "deadbeef")
+        .current_dir(pack.path())
+        .output()
+        .expect("run ruststack");
+    assert!(
+        !output.status.success(),
+        "empty --digest must not disable the env anchor"
     );
 
     // JSON carries the digest fields too.

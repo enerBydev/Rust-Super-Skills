@@ -271,6 +271,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             // The anchor may come from the flag or, in CI, the environment.
             let expected = digest
                 .clone()
+                .filter(|value| !value.is_empty())
                 .or_else(|| std::env::var("RUSTSTACK_LOCK_DIGEST").ok())
                 .filter(|value| !value.is_empty());
             let report = verify::run(project, expected.as_deref())?;

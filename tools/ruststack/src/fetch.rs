@@ -798,8 +798,15 @@ fn fetch_crates_api(
     }
     let value: serde_json::Value = serde_json::from_slice(&payload)
         .with_context(|| format!("parsing crates.io JSON for `{krate}`"))?;
-    let (bytes, version) = normalize_crates_api(&value, krate)?;
     warn_if_near_max_file_bytes(source, krate, payload.len() as u64, limit);
+    // Offline: hash the bytes actually cached, so the recorded hash matches
+    // what `verify` will read. Online: persist the canonical form.
+    let (bytes, version) = if offline {
+        let version = crates_api_version(&value, krate)?;
+        (payload, version)
+    } else {
+        normalize_crates_api(&value, krate)?
+    };
     if !offline {
         write_atomic(&dest_root, &source.id, "crate.json", &bytes)?;
     }
@@ -835,12 +842,7 @@ fn normalize_crates_api(value: &serde_json::Value, krate: &str) -> Result<(Vec<u
     let max_version = krate_json
         .get("max_version")
         .and_then(serde_json::Value::as_str);
-    let version = max_stable_version
-        .or(max_version)
-        .with_context(|| {
-            format!("crates.io response for `{krate}` has no max_stable_version or max_version")
-        })?
-        .to_string();
+    let version = crates_api_version(value, krate)?;
     let canonical = serde_json::json!({
         "crate": {
             "id": id,
@@ -851,6 +853,26 @@ fn normalize_crates_api(value: &serde_json::Value, krate: &str) -> Result<(Vec<u
     let mut bytes = serde_json::to_vec_pretty(&canonical)?;
     bytes.push(b'\n');
     Ok((bytes, version))
+}
+
+/// Effective crate version: `max_stable_version`, falling back to
+/// `max_version`.
+fn crates_api_version(value: &serde_json::Value, krate: &str) -> Result<String> {
+    let krate_json = value
+        .get("crate")
+        .with_context(|| format!("crates.io response for `{krate}` has no `crate` object"))?;
+    krate_json
+        .get("max_stable_version")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| {
+            krate_json
+                .get("max_version")
+                .and_then(serde_json::Value::as_str)
+        })
+        .map(str::to_string)
+        .with_context(|| {
+            format!("crates.io response for `{krate}` has no max_stable_version or max_version")
+        })
 }
 
 fn write_atomic(dest_root: &Path, id: &str, relative: &str, bytes: &[u8]) -> Result<()> {
@@ -1214,6 +1236,40 @@ mod tests {
                 .join("meta/demo/crate.json")
                 .exists()
         );
+    }
+
+    #[test]
+    fn offline_crates_api_hashes_the_cached_bytes() {
+        let source = source_with(
+            FetchSpec::CratesApi {
+                krate: "dioxus".to_string(),
+            },
+            "meta",
+        );
+        let fixture = project_with_sources(vec![source]);
+        let destination = fixture.project.references_dir().join("meta/demo");
+        fs::create_dir_all(&destination).unwrap();
+        let raw = br#"{"crate":{"id":"dioxus","max_stable_version":"0.7.10","max_version":"0.8.0","downloads":1}}"#
+            .to_vec();
+        fs::write(destination.join("crate.json"), &raw).unwrap();
+
+        let transport = FakeTransport { body: Vec::new() };
+        let options = FetchOptions {
+            offline: true,
+            ..FetchOptions::default()
+        };
+        let mut metrics = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut metrics).unwrap();
+        assert_eq!(report.failures(), 0, "{report:?}");
+
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        let entry = lock.sources.get("demo").unwrap();
+        assert_eq!(entry.hash, sha256(&raw));
+        assert_eq!(entry.crate_version.as_deref(), Some("0.7.10"));
+
+        // The recorded hash must agree with what verify reads from disk.
+        let verification = crate::verify::run(&fixture.project, None).unwrap();
+        assert!(verification.ok(), "{:?}", verification.issues);
     }
 
     #[test]
