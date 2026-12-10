@@ -32,6 +32,21 @@ All notable changes to this project are documented here. The format follows
   volatile counters no longer create sync PRs.
 - `ruststack verify --digest <hex>` (or `RUSTSTACK_LOCK_DIGEST`) anchors the
   canonical lockfile digest to an external value; `verify` prints the digest.
+- Seven official Rust documentation sources (Cargo, rustc, Clippy, Edition
+  Guide, API Guidelines, Style Guide, Unsafe Code Guidelines): 30 sources,
+  1058 files.
+- MSRV 1.88 declared (`rust-version`) and checked in CI.
+- Criterion benchmarks for frontmatter, routing, search and byte formatting.
+- Bundle size budget for `install --with-references` (64 MiB default,
+  `--max-bundle-bytes` override).
+- Knowledge staleness monitor workflow, Dependabot for Cargo and Actions,
+  issue/PR templates, CODEOWNERS and Code of Conduct.
+
+### Fixed
+
+- Offline crates.io fetches hash the cached bytes, so `verify` agrees with the
+  recorded hash.
+- An empty `--digest` no longer suppresses `RUSTSTACK_LOCK_DIGEST`.
 
 ### Added
 
