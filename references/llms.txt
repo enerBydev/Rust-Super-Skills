@@ -10,11 +10,15 @@
 ## core
 
 - anyhow: 1 files (5.9 KiB)
+- api-guidelines: 15 files (90.1 KiB)
+- edition-guide: 56 files (188.6 KiB)
 - rust-book: 112 files (1.2 MiB)
 - rust-embedded-book: 45 files (214.8 KiB)
 - rust-reference: 121 files (1.1 MiB)
 - rustonomicon: 64 files (302.0 KiB)
+- style-guide: 11 files (62.0 KiB)
 - thiserror: 1 files (7.3 KiB)
+- unsafe-code-guidelines: 14 files (27.8 KiB)
 
 ## data
 
@@ -31,7 +35,10 @@
 
 ## tooling
 
+- cargo-book: 99 files (1.6 MiB)
 - clap: 1 files (1.8 KiB)
+- clippy-book: 37 files (246.4 KiB)
+- rustc-book: 170 files (820.9 KiB)
 
 ## ui
 
