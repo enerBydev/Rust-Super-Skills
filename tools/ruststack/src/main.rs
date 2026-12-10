@@ -131,6 +131,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             check,
             with_references,
             with_cli,
+            max_bundle_bytes,
         } => {
             let targets = Target::expand(target)?;
             let options = InstallOptions {
@@ -140,6 +141,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 check: *check,
                 with_references: *with_references,
                 with_cli: *with_cli,
+                max_bundle_bytes: *max_bundle_bytes,
             };
             let report = install::install(project, &options)?;
             metrics.incr("files_written", report.written.len() as u64);

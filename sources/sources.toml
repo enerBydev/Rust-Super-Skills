@@ -18,6 +18,11 @@ metrics_file = ".ruststack/metrics.jsonl"
 stale_after_days = 60
 max_file_bytes = 2000000
 max_skill_lines = 500
+# Byte budget for a self-contained install (`install --with-references`):
+# the total size of the snapshot copied from references/. Installs over the
+# budget fail before writing anything. Override per run with
+# `install --max-bundle-bytes <bytes>`.
+max_bundle_bytes = 67108864
 
 # ── Core language ────────────────────────────────────────────────────────────
 
