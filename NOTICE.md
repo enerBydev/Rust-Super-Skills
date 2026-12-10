@@ -45,7 +45,7 @@ upstream URL for the original terms.
 - Name: axum crate version
 - Upstream: https://crates.io/crates/axum
 - License: MIT
-- Fetched: 2026-12-08T08:13:25Z
+- Fetched: 2026-12-10T04:45:19Z
 
 Content ingested from axum crate version keeps its origin license (MIT); see the
 upstream URL for the original terms.
@@ -65,7 +65,7 @@ upstream URL for the original terms.
 - Name: dioxus crate version
 - Upstream: https://crates.io/crates/dioxus
 - License: MIT OR Apache-2.0
-- Fetched: 2026-12-08T08:13:24Z
+- Fetched: 2026-12-10T04:45:19Z
 
 Content ingested from dioxus crate version keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
@@ -215,7 +215,7 @@ upstream URL for the original terms.
 - Name: tokio crate version
 - Upstream: https://crates.io/crates/tokio
 - License: MIT
-- Fetched: 2026-12-08T08:13:25Z
+- Fetched: 2026-12-10T04:45:20Z
 
 Content ingested from tokio crate version keeps its origin license (MIT); see the
 upstream URL for the original terms.

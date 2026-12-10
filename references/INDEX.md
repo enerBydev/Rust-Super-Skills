@@ -15,11 +15,11 @@
 | core | thiserror | 1 | 7.3 KiB | 2026-12-08T08:13:03Z | - | MIT OR Apache-2.0 |
 | data | polars | 1 | 7.0 KiB | 2026-12-08T08:13:18Z | - | MIT |
 | data | sqlx | 1 | 18.9 KiB | 2026-12-08T08:13:10Z | - | MIT OR Apache-2.0 |
-| meta | axum-crate | 1 | 189.8 KiB | 2026-12-08T08:13:25Z | 0.8.9 | MIT |
-| meta | dioxus-crate | 1 | 158.8 KiB | 2026-12-08T08:13:24Z | 0.7.10 | MIT OR Apache-2.0 |
+| meta | axum-crate | 1 | 101 B | 2026-12-10T04:45:19Z | 0.8.9 | MIT |
+| meta | dioxus-crate | 1 | 112 B | 2026-12-10T04:45:19Z | 0.7.10 | MIT OR Apache-2.0 |
 | meta | rust-blog | 1 | 161.5 KiB | 2026-12-08T07:06:40Z | - | MIT OR Apache-2.0 |
 | meta | this-week-in-rust | 1 | 185.9 KiB | 2026-12-08T08:13:23Z | - | CC-BY-SA-4.0 |
-| meta | tokio-crate | 1 | 445.5 KiB | 2026-12-08T08:13:25Z | 1.54.1 | MIT |
+| meta | tokio-crate | 1 | 104 B | 2026-12-10T04:45:20Z | 1.54.1 | MIT |
 | tooling | clap | 1 | 1.8 KiB | 2026-12-08T08:13:19Z | - | MIT OR Apache-2.0 |
 | ui | dioxus-docs | 1 | 12.3 KiB | 2026-12-08T07:07:17Z | - | MIT OR Apache-2.0 |
 | ui | dioxus-docs-full | 1 | 1.8 MiB | 2026-12-08T17:20:34Z | - | MIT OR Apache-2.0 |
@@ -29,4 +29,4 @@
 | web | axum | 20 | 86.0 KiB | 2026-12-08T07:06:39Z | - | MIT |
 | web | serde | 1 | 4.3 KiB | 2026-12-08T08:13:09Z | - | MIT OR Apache-2.0 |
 
-Totals: 23 sources, 656 files, 7.1 MiB.
+Totals: 23 sources, 656 files, 6.3 MiB.
