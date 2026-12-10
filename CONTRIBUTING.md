@@ -23,6 +23,22 @@ green.
 6. Open a PR. Knowledge syncs from the automated pipeline are reviewed by a
    human before merge.
 
+## Benchmarks
+
+`ruststack` ships [criterion](https://bheisler.github.io/criterion.rs/book/)
+benchmarks for its hot paths (frontmatter parsing, routing, search over a
+snapshot, byte formatting) in `tools/ruststack/benches/core.rs`. They are a
+local tool, not part of CI:
+
+```bash
+cargo bench -p ruststack
+```
+
+Use `cargo bench -p ruststack --bench core` to run only the criterion target.
+The data is synthetic and local (temporary trees via `tempfile`); no network
+is used. To only check that the benchmarks compile, run
+`cargo bench --no-run`.
+
 ## Adding a knowledge source
 
 Add an entry to `sources/sources.toml`:
