@@ -90,3 +90,27 @@ jobs:
 
       - name: Check
         run: cargo check --workspace --all-targets
+
+  # Supply-chain checks against Cargo.lock: RustSec advisories (cargo audit)
+  # plus the policy configured in deny.toml (advisories, licenses, bans,
+  # sources) via cargo deny.
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      # taiki-e/install-action ships prebuilt binaries for the cargo tools,
+      # which is much faster than `cargo install` from source.
+      - name: Install cargo-deny and cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,cargo-audit
+
+      - name: cargo deny
+        run: cargo deny check
+
+      - name: cargo audit
+        run: cargo audit

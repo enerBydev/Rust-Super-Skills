@@ -1,0 +1,67 @@
+# cargo-deny configuration. Run with `cargo deny check` (or per-check,
+# e.g. `cargo deny check licenses`). CI runs all checks on push/PR, and
+# `cargo audit` covers the RustSec advisories as well.
+
+[graph]
+# Check the dependency graph as resolved for the workspace's default
+# features. `all-features = true` would widen the graph; the license allow
+# list below was computed from `cargo metadata --all-features`, so it
+# already covers optional dependencies too.
+
+[advisories]
+# A yanked crate can disappear from crates.io at any moment, so treat it
+# as an error instead of a warning.
+yanked = "deny"
+ignore = [
+    # Informational "unmaintained" advisory (no vulnerability, no fixed
+    # upgrade). chrono is a direct dependency used for date parsing;
+    # replacing it is tracked as separate work.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, not vulnerable; replacement tracked separately" },
+]
+
+[licenses]
+# Allow list computed from the licenses actually present in the resolved
+# dependency tree (`cargo metadata --format-version 1 --all-features`).
+# Each entry names the crates that require it, so it is clear why it is
+# here and when it can be removed.
+allow = [
+    # Most of the tree (serde, clap, anyhow, toml, ureq, ...) is
+    # MIT OR Apache-2.0; this covers the MIT side and MIT-only crates
+    # such as tracing-subscriber, winnow, slab and plotters.
+    "MIT",
+    # The Apache-2.0 side of the dual-licensed crates above, plus
+    # Apache-2.0-only crates: ciborium, ciborium-io, ciborium-ll.
+    "Apache-2.0",
+    # ISC-only crates: untrusted (ring dependency) and rustls-webpki.
+    "ISC",
+    # BSD-3-Clause-only crate: subtle (rustls/ring constant-time primitives).
+    "BSD-3-Clause",
+    # Unicode-3.0-only crates: the icu4x stack (icu_*), litemap, potential_utf,
+    # tinystr, writeable, yoke, zerofrom, zerotrie, zerovec (pulled in by
+    # idna/url), and unicode-ident ((MIT OR Apache-2.0) AND Unicode-3.0).
+    "Unicode-3.0",
+    # Zlib-only crate: zlib-rs (flate2 backend).
+    "Zlib",
+    # CDLA-Permissive-2.0-only crates: webpki-roots 0.26 and 1.0 (Mozilla CA
+    # root store data, permissive data license).
+    "CDLA-Permissive-2.0",
+]
+# Deliberately NOT allowed: LGPL-2.1-or-later. It only appears as an
+# alternative in r-efi's `MIT OR Apache-2.0 OR LGPL-2.1-or-later` expression,
+# which is already satisfied by MIT. Unlicense, 0BSD and BSD-2-Clause are
+# likewise only alternatives to MIT/Apache-2.0 in this tree, so they are not
+# listed either.
+confidence-threshold = 0.8
+
+[bans]
+# Duplicate versions are common in a large tree (e.g. syn 2 vs 3,
+# windows-sys 0.52/0.61/0.101), so warn instead of failing CI.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+# Only crates.io is trusted: no git or unknown-registry dependencies.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
