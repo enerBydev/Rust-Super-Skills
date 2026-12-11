@@ -31,6 +31,9 @@ All notable changes to this project are documented here. The format follows
 - `eval` fails cases without expectations (blank strings included).
 - `install --check` verifies the CLI executable bit.
 - CI now runs on `develop` as well.
+- CodeQL code scanning for Rust and GitHub Actions workflows.
+- OpenSSF Scorecard workflow publishing results to the public API and code
+  scanning.
 
 ### Changed
 

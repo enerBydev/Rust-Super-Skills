@@ -1,0 +1,50 @@
+name: codeql
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  schedule:
+    - cron: "30 4 * * 1" # Monday 04:30 UTC, weekly
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write # upload SARIF results to code scanning
+      packages: read # required by the CodeQL action
+      actions: read # read workflow metadata on private forks/PRs
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Rust is analyzed without a build: CodeQL uses rust-analyzer and
+          # does not need the workspace to compile.
+          - language: rust
+            build-mode: none
+          # Also analyze the GitHub Actions workflows themselves.
+          - language: actions
+            build-mode: none
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
