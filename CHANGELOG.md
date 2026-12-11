@@ -58,8 +58,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- `scan` matches each pattern once per file on ASCII documents instead of
-  once per line, which dominates runtime on large knowledge snapshots.
+- `search` and `scan` avoid the per-line allocations that dominated large
+  knowledge snapshots: `search` keeps lines as slices of the file, borrows
+  already-lowercase tokens and skips the ASCII fast path for multiline
+  needles (ranking is unchanged); `scan` matches each pattern once per file.
 - `install --check` hints at `--with-references` / `--with-cli` when the
   manifest drifts.
 - Canonical crates.io metadata (`id`, `max_stable_version`, `max_version`) so

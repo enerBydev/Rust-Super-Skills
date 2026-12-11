@@ -14,7 +14,13 @@
 #   RUNS              timed repetitions per command (default 3; best is shown)
 #
 # The corpus is deterministic: the same size produces the same layout, so
-# before/after numbers are comparable.
+# before/after numbers are comparable. It is plain ASCII Markdown, which
+# exercises the ASCII fast paths but not the Unicode fallbacks. Timings
+# depend on the machine, its load and the page cache: compare runs on the
+# same machine, and treat the absolute milliseconds as indicative only.
+#
+# Every benchmarked command must exit 0; a failure aborts the run instead of
+# being silently timed.
 
 set -euo pipefail
 
@@ -107,10 +113,16 @@ bench() {
   local label="$1"
   shift
   local best="" i start end elapsed
-  "$@" >/dev/null 2>&1 || true # warm-up
+  if ! "$@" >/dev/null 2>&1; then
+    echo "benchmark command failed: $*" >&2
+    exit 1
+  fi
   for ((i = 0; i < RUNS; i++)); do
     start=$(now_us)
-    "$@" >/dev/null 2>&1 || true
+    if ! "$@" >/dev/null 2>&1; then
+      echo "benchmark command failed: $*" >&2
+      exit 1
+    fi
     end=$(now_us)
     elapsed=$(((end - start) / 1000))
     if [ -z "$best" ] || [ "$elapsed" -lt "$best" ]; then

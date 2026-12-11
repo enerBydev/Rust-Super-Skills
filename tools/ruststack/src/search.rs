@@ -7,6 +7,7 @@
 //! substring matching. `--semantic` optionally delegates to
 //! [`crate::semantic`], which uses externally produced embeddings.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -99,7 +100,55 @@ impl SearchOptions {
 struct FileDoc {
     /// Project-relative path (`references/<domain>/<source>/...`).
     path: String,
-    lines: Vec<String>,
+    /// Whole file contents; every line is a slice into it.
+    content: String,
+    /// Byte offset where each line starts (same splitting as `str::lines`).
+    line_starts: Vec<usize>,
+}
+
+impl FileDoc {
+    fn new(path: String, content: String) -> Self {
+        let mut line_starts = Vec::new();
+        if !content.is_empty() {
+            line_starts.push(0);
+            for (offset, _) in content.match_indices('\n') {
+                if offset + 1 < content.len() {
+                    line_starts.push(offset + 1);
+                }
+            }
+        }
+        Self {
+            path,
+            content,
+            line_starts,
+        }
+    }
+
+    fn line_count(&self) -> usize {
+        self.line_starts.len()
+    }
+
+    /// Line `index`, with the same `\n` / `\r\n` handling as `str::lines`.
+    fn line(&self, index: usize) -> &str {
+        let start = self.line_starts[index];
+        let end = self
+            .line_starts
+            .get(index + 1)
+            .copied()
+            .unwrap_or(self.content.len());
+        let mut line = &self.content[start..end];
+        if let Some(stripped) = line.strip_suffix('\n') {
+            line = stripped;
+            if let Some(stripped) = line.strip_suffix('\r') {
+                line = stripped;
+            }
+        }
+        line
+    }
+
+    fn lines(&self) -> impl Iterator<Item = &str> + '_ {
+        (0..self.line_count()).map(|index| self.line(index))
+    }
 }
 
 /// One scored line before dedupe/limit/budget.
@@ -211,20 +260,21 @@ fn corpus(project: &Project, options: &SearchOptions) -> Result<(Vec<FileDoc>, u
             continue; // binary or non-UTF8
         };
         files_scanned += 1;
-        docs.push(FileDoc {
-            path: format!("references/{relative}"),
-            lines: content.lines().map(str::to_string).collect(),
-        });
+        docs.push(FileDoc::new(format!("references/{relative}"), content));
     }
     Ok((docs, files_scanned))
 }
 
 /// BM25 over lines, plus a phrase bonus for lines containing the whole query.
-fn bm25_candidates(docs: &[FileDoc], query_tokens: &[String], phrase: &str) -> Vec<Candidate> {
-    let mut unique_tokens: Vec<&String> = Vec::new();
+fn bm25_candidates(
+    docs: &[FileDoc],
+    query_tokens: &[Cow<'_, str>],
+    phrase: &str,
+) -> Vec<Candidate> {
+    let mut unique_tokens: Vec<&str> = Vec::new();
     for token in query_tokens {
-        if !unique_tokens.contains(&token) {
-            unique_tokens.push(token);
+        if !unique_tokens.contains(&token.as_ref()) {
+            unique_tokens.push(token.as_ref());
         }
     }
 
@@ -233,16 +283,16 @@ fn bm25_candidates(docs: &[FileDoc], query_tokens: &[String], phrase: &str) -> V
     let mut documents = 0usize;
     let mut total_len = 0usize;
     for file in docs {
-        for line in &file.lines {
+        for line in file.lines() {
             let line_tokens = tokens(line);
             documents += 1;
             total_len += line_tokens.len();
             for token in &unique_tokens {
                 if line_tokens
                     .iter()
-                    .any(|candidate| token_matches(candidate, token.as_str()))
+                    .any(|candidate| token_matches(candidate, token))
                 {
-                    *df.entry(token.as_str()).or_default() += 1;
+                    *df.entry(*token).or_default() += 1;
                 }
             }
         }
@@ -254,17 +304,17 @@ fn bm25_candidates(docs: &[FileDoc], query_tokens: &[String], phrase: &str) -> V
     let idf: HashMap<&str, f64> = unique_tokens
         .iter()
         .filter_map(|token| {
-            let frequency = *df.get(token.as_str())?;
+            let frequency = *df.get(*token)?;
             let value =
                 ((documents as f64 - frequency as f64 + 0.5) / (frequency as f64 + 0.5) + 1.0).ln();
-            Some((token.as_str(), value))
+            Some((*token, value))
         })
         .collect();
 
     // Pass 2: score every line that contains at least one query token.
     let mut candidates = Vec::new();
     for (file_index, file) in docs.iter().enumerate() {
-        for (line_index, line) in file.lines.iter().enumerate() {
+        for (line_index, line) in file.lines().enumerate() {
             let line_tokens = tokens(line);
             if line_tokens.is_empty() {
                 continue;
@@ -272,12 +322,12 @@ fn bm25_candidates(docs: &[FileDoc], query_tokens: &[String], phrase: &str) -> V
             let length = line_tokens.len() as f64;
             let mut score = 0.0;
             for token in &unique_tokens {
-                let Some(weight) = idf.get(token.as_str()) else {
+                let Some(weight) = idf.get(*token) else {
                     continue;
                 };
                 let tf = line_tokens
                     .iter()
-                    .filter(|candidate| token_matches(candidate, token.as_str()))
+                    .filter(|candidate| token_matches(candidate, token))
                     .count();
                 if tf == 0 {
                     continue;
@@ -288,7 +338,7 @@ fn bm25_candidates(docs: &[FileDoc], query_tokens: &[String], phrase: &str) -> V
             if score <= 0.0 {
                 continue;
             }
-            if line.to_lowercase().contains(phrase) {
+            if contains_ignore_case(line, phrase) {
                 score += PHRASE_BONUS;
             }
             candidates.push(Candidate {
@@ -310,8 +360,8 @@ fn substring_candidates(docs: &[FileDoc], needle: &str) -> Vec<Candidate> {
         return candidates;
     }
     for (file_index, file) in docs.iter().enumerate() {
-        for (line_index, line) in file.lines.iter().enumerate() {
-            if line.to_lowercase().contains(needle) {
+        for (line_index, line) in file.lines().enumerate() {
+            if contains_ignore_case(line, needle) {
                 candidates.push(Candidate {
                     score: 1.0,
                     file: file_index,
@@ -357,7 +407,7 @@ fn finalize(
     let mut hits = Vec::new();
     let mut used = 0usize;
     for candidate in ranked.into_iter().take(limit) {
-        let context = context_lines(&docs[candidate.file].lines, candidate.line, options.context);
+        let context = context_lines(&docs[candidate.file], candidate.line, options.context);
         let text: String = candidate.text.chars().take(MAX_EXCERPT_CHARS).collect();
         let cost = estimate_tokens(&docs[candidate.file].path)
             + estimate_tokens(&text)
@@ -410,15 +460,15 @@ fn empty_report(
 }
 
 /// `n` lines before and after `line`, trimmed, without the hit itself.
-fn context_lines(lines: &[String], line: usize, n: usize) -> Vec<String> {
+fn context_lines(doc: &FileDoc, line: usize, n: usize) -> Vec<String> {
     if n == 0 {
         return Vec::new();
     }
     let start = line.saturating_sub(n);
-    let end = (line + n + 1).min(lines.len());
+    let end = (line + n + 1).min(doc.line_count());
     (start..end)
         .filter(|index| *index != line)
-        .map(|index| lines[index].trim().to_string())
+        .map(|index| doc.line(index).trim().to_string())
         .filter(|text| !text.is_empty())
         .collect()
 }
@@ -445,11 +495,44 @@ fn token_matches(candidate: &str, query: &str) -> bool {
     false
 }
 
+/// Case-insensitive substring test with an allocation-free ASCII fast path.
+///
+/// Multiline needles skip the fast path: a window search could otherwise
+/// assemble a match from bytes belonging to different lines, which the
+/// previous `line.to_lowercase().contains(..)` could never do for line input.
+fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle.is_ascii() && !needle.contains('\n') {
+        let needle = needle.as_bytes();
+        haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+    } else {
+        haystack.to_lowercase().contains(needle)
+    }
+}
+
 /// Split text into lowercase alphanumeric words.
-fn tokens(text: &str) -> Vec<String> {
+///
+/// Words that are already lowercase ASCII - the common case - are borrowed
+/// instead of copied into a fresh `String`, which removes most of the
+/// per-token allocations from BM25's two passes.
+fn tokens(text: &str) -> Vec<Cow<'_, str>> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
+        .map(|word| {
+            if word
+                .bytes()
+                .all(|byte| byte.is_ascii() && !byte.is_ascii_uppercase())
+            {
+                Cow::Borrowed(word)
+            } else {
+                Cow::Owned(word.to_lowercase())
+            }
+        })
         .collect()
 }
 
@@ -722,5 +805,36 @@ mod tests {
         .unwrap();
         assert_eq!(report.mode, "bm25");
         assert!(report.note.unwrap().contains("embeddings"));
+    }
+
+    #[test]
+    fn multiline_needles_never_match_inside_a_single_line() {
+        assert!(!contains_ignore_case("alpha", "alpha\nbeta"));
+        assert!(contains_ignore_case("alpha\nbeta", "alpha\nbeta"));
+        assert!(contains_ignore_case("Alpha", "alpha"));
+        assert!(!contains_ignore_case("alpha", "beta"));
+    }
+
+    #[test]
+    fn substring_fallback_does_not_match_across_lines() {
+        let fixture = project_with_sources(Vec::new());
+        let dir = fixture.project.references_dir().join("core/demo");
+        std::fs::create_dir_all(&dir).unwrap();
+        // The whole file contains "->\n--" but no single line does, so a
+        // whole-file fast path would wrongly report line 1.
+        std::fs::write(dir.join("doc.md"), "x->\n--y\n").unwrap();
+        let report = run(&fixture.project, &options("->\n--")).unwrap();
+        assert_eq!(report.mode, "substring");
+        assert!(report.hits.is_empty(), "{:?}", report.hits);
+    }
+
+    #[test]
+    fn tokens_lowercase_and_borrow_when_possible() {
+        let plain = tokens("plain words");
+        assert!(plain.iter().all(|token| matches!(token, Cow::Borrowed(_))));
+        let mixed = tokens("Foo BAR baz");
+        assert_eq!(mixed.join(" "), "foo bar baz");
+        assert!(matches!(mixed[0], Cow::Owned(_)));
+        assert!(matches!(mixed[2], Cow::Borrowed(_)));
     }
 }
