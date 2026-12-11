@@ -116,6 +116,8 @@ mod tests {
                             files: 1,
                             bytes: 1,
                             crate_version: Some(version.to_string()),
+                            etag: None,
+                            last_modified: None,
                         },
                     )
                 })

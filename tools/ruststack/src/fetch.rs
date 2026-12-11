@@ -20,9 +20,37 @@ use crate::config::{FetchSpec, Source};
 use crate::metrics::MetricsRecorder;
 use crate::project::Project;
 
+/// One HTTP response: the body plus the cache validators a conditional GET
+/// needs on the next run. `not_modified` marks a `304` (no body was sent).
+#[derive(Debug, Default)]
+pub struct HttpGet {
+    pub body: Vec<u8>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    pub not_modified: bool,
+}
+
 /// HTTP boundary. Injectable so ingestion is fully testable without network.
-pub trait HttpTransport {
+/// `Sync` because sources are fetched from several worker threads.
+pub trait HttpTransport: Sync {
     fn get(&self, url: &str) -> Result<Vec<u8>>;
+
+    /// Conditional GET. Implementations that support validators send
+    /// `If-None-Match`/`If-Modified-Since` and report `not_modified` on a 304
+    /// instead of downloading the body again. The default ignores the
+    /// validators so simple test transports only need `get`.
+    fn get_conditional(
+        &self,
+        url: &str,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+    ) -> Result<HttpGet> {
+        let _ = (etag, last_modified);
+        Ok(HttpGet {
+            body: self.get(url)?,
+            ..HttpGet::default()
+        })
+    }
 }
 
 /// Real transport with an identifying user agent (crates.io requires one),
@@ -45,26 +73,64 @@ impl Default for UreqTransport {
 
 impl HttpTransport for UreqTransport {
     fn get(&self, url: &str) -> Result<Vec<u8>> {
-        retry(|| self.attempt(url), self.attempts, self.backoff)
+        Ok(self.get_conditional(url, None, None)?.body)
+    }
+
+    fn get_conditional(
+        &self,
+        url: &str,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+    ) -> Result<HttpGet> {
+        retry(
+            || self.request(url, etag, last_modified),
+            self.attempts,
+            self.backoff,
+        )
     }
 }
 
 impl UreqTransport {
-    fn attempt(&self, url: &str) -> Result<Vec<u8>> {
-        let response = ureq::get(url)
+    fn request(
+        &self,
+        url: &str,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+    ) -> Result<HttpGet> {
+        let mut request = ureq::get(url)
             .set(
                 "User-Agent",
                 "ruststack/0.1 (+https://github.com/enerBydev/Rust-Super-Skills)",
             )
-            .timeout(self.timeout)
-            .call()
-            .with_context(|| format!("GET {url}"))?;
-        let mut bytes = Vec::new();
+            .timeout(self.timeout);
+        if let Some(etag) = etag {
+            request = request.set("If-None-Match", etag);
+        }
+        if let Some(last_modified) = last_modified {
+            request = request.set("If-Modified-Since", last_modified);
+        }
+        let response = request.call().with_context(|| format!("GET {url}"))?;
+        // ureq only turns >= 400 into errors, so a 304 arrives as a normal
+        // (bodyless) response. It is a success for a conditional GET.
+        if response.status() == 304 {
+            return Ok(HttpGet {
+                not_modified: true,
+                ..HttpGet::default()
+            });
+        }
+        let etag = response.header("ETag").map(str::to_string);
+        let last_modified = response.header("Last-Modified").map(str::to_string);
+        let mut body = Vec::new();
         response
             .into_reader()
-            .read_to_end(&mut bytes)
+            .read_to_end(&mut body)
             .with_context(|| format!("reading response body from {url}"))?;
-        Ok(bytes)
+        Ok(HttpGet {
+            body,
+            etag,
+            last_modified,
+            not_modified: false,
+        })
     }
 }
 
@@ -92,7 +158,7 @@ pub fn retry<T>(
 }
 
 /// Options for one `fetch` invocation.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct FetchOptions {
     pub sources: Vec<String>,
     pub dry_run: bool,
@@ -100,6 +166,23 @@ pub struct FetchOptions {
     pub allow_partial: bool,
     pub report: Option<std::path::PathBuf>,
     pub prune: bool,
+    /// Maximum number of sources fetched concurrently (clamped to at
+    /// least 1 and to the number of selected sources).
+    pub jobs: usize,
+}
+
+impl Default for FetchOptions {
+    fn default() -> Self {
+        Self {
+            sources: Vec::new(),
+            dry_run: false,
+            offline: false,
+            allow_partial: false,
+            report: None,
+            prune: false,
+            jobs: 4,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -169,6 +252,9 @@ struct FetchedSource {
     hash: String,
     crate_version: Option<String>,
     message: Option<String>,
+    /// Validators returned by the server, persisted for conditional GETs.
+    etag: Option<String>,
+    last_modified: Option<String>,
 }
 
 /// Provenance for one source, persisted in `.ruststack/lock.json`.
@@ -180,6 +266,12 @@ pub struct LockEntry {
     pub bytes: u64,
     #[serde(default)]
     pub crate_version: Option<String>,
+    /// HTTP `ETag`, sent back as `If-None-Match` on the next fetch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
+    /// HTTP `Last-Modified`, sent back as `If-Modified-Since`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_modified: Option<String>,
 }
 
 /// Entire lockfile. Committed so freshness is auditable in git history.
@@ -220,6 +312,12 @@ impl LockFile {
 }
 
 /// Fetch every selected source, updating the lockfile and metrics.
+///
+/// Sources are fetched concurrently with at most `options.jobs` workers.
+/// Each source owns its staging and references directories, so parallel
+/// writes never interleave. The lockfile, metrics and the report are applied
+/// afterwards in declaration order, which keeps them deterministic no matter
+/// how the worker threads were scheduled.
 pub fn run(
     project: &Project,
     options: &FetchOptions,
@@ -242,125 +340,127 @@ pub fn run(
         .collect();
     metrics.incr("sources_selected", selected.len() as u64);
 
+    // Decide what each source needs before any network or disk work.
+    enum Task<'a> {
+        Skip { source: &'a Source, message: String },
+        Fetch { source: &'a Source, index: usize },
+    }
+    let mut tasks = Vec::with_capacity(selected.len());
+    let mut fetchable: Vec<&Source> = Vec::new();
     for source in selected {
-        let base = SourceOutcome {
-            id: source.id.clone(),
-            domain: source.domain.clone(),
-            mode: source.fetch.mode().to_string(),
-            status: FetchStatus::Skipped,
-            files: 0,
-            bytes: 0,
-            crate_version: None,
-            previous_files: None,
-            previous_bytes: None,
-            message: None,
-        };
         if !source.enabled {
-            report.outcomes.push(SourceOutcome {
-                message: Some("disabled in sources.toml".to_string()),
-                ..base
+            tasks.push(Task::Skip {
+                source,
+                message: "disabled in sources.toml".to_string(),
             });
             continue;
         }
         if options.dry_run {
-            report.outcomes.push(SourceOutcome {
-                message: Some(format!(
+            tasks.push(Task::Skip {
+                source,
+                message: format!(
                     "dry-run: would fetch `{}` into references/{}/{}",
                     source.fetch.mode(),
                     source.domain,
                     source.id
-                )),
-                ..base
+                ),
             });
             continue;
         }
+        tasks.push(Task::Fetch {
+            source,
+            index: fetchable.len(),
+        });
+        fetchable.push(source);
+    }
 
-        tracing::info!(source = %source.id, mode = %source.fetch.mode(), "fetching source");
-        let started = std::time::Instant::now();
-        let fetched = match &source.fetch {
-            FetchSpec::RawGit {
-                repo,
-                include,
-                branch,
-            } => fetch_raw_git(
-                project,
-                source,
-                repo,
-                include,
-                branch.as_deref(),
-                options.offline,
-            ),
-            FetchSpec::Http {
-                url,
-                dest,
-                version_from,
-            } => resolve_http_url(
-                project,
-                &lock,
-                url,
-                version_from.as_deref(),
-                transport,
-                options.offline,
-            )
-            .and_then(|url| fetch_http(project, source, &url, dest, transport, options.offline)),
-            FetchSpec::CratesApi { krate } => {
-                fetch_crates_api(project, source, krate, transport, options.offline)
+    let mut fetched: Vec<Option<Result<FetchedSource>>> = fetchable.iter().map(|_| None).collect();
+    let workers = options.jobs.max(1).min(fetchable.len().max(1));
+    if workers <= 1 {
+        for (index, source) in fetchable.iter().enumerate() {
+            fetched[index] = Some(fetch_source(project, source, &lock, options, transport));
+        }
+    } else {
+        let queue = std::sync::atomic::AtomicUsize::new(0);
+        let slots = std::sync::Mutex::new(fetched);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let next = queue.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(source) = fetchable.get(next) else {
+                            break;
+                        };
+                        let result = fetch_source(project, source, &lock, options, transport);
+                        slots.lock().expect("fetch slots")[next] = Some(result);
+                    }
+                });
             }
-        };
+        });
+        fetched = slots.into_inner().expect("fetch slots");
+    }
 
-        match fetched {
-            Ok(data) => {
-                let previous = lock.sources.get(&source.id).cloned();
-                let unchanged = previous
-                    .as_ref()
-                    .map(|entry| entry.hash == data.hash)
-                    .unwrap_or(false);
-                let (status, message) = if unchanged {
-                    (
-                        FetchStatus::Unchanged,
-                        Some("content unchanged".to_string()),
-                    )
-                } else {
-                    lock.sources.insert(
-                        source.id.clone(),
-                        LockEntry {
-                            fetched_at: now_iso(),
-                            hash: data.hash.clone(),
+    for task in tasks {
+        match task {
+            Task::Skip { source, message } => report.outcomes.push(SourceOutcome {
+                message: Some(message),
+                ..base_outcome(source)
+            }),
+            Task::Fetch { source, index } => {
+                let fetched = fetched[index].take().expect("fetch result");
+                match fetched {
+                    Ok(data) => {
+                        let previous = lock.sources.get(&source.id).cloned();
+                        let unchanged = previous
+                            .as_ref()
+                            .map(|entry| entry.hash == data.hash)
+                            .unwrap_or(false);
+                        let (status, message) = if unchanged {
+                            (
+                                FetchStatus::Unchanged,
+                                data.message
+                                    .or_else(|| Some("content unchanged".to_string())),
+                            )
+                        } else {
+                            lock.sources.insert(
+                                source.id.clone(),
+                                LockEntry {
+                                    fetched_at: now_iso(),
+                                    hash: data.hash.clone(),
+                                    files: data.files,
+                                    bytes: data.bytes,
+                                    crate_version: data.crate_version.clone(),
+                                    etag: data.etag.clone(),
+                                    last_modified: data.last_modified.clone(),
+                                },
+                            );
+                            (FetchStatus::Fetched, data.message)
+                        };
+                        report.files += data.files;
+                        report.bytes += data.bytes;
+                        metrics.incr("files_fetched", data.files);
+                        metrics.incr("bytes_fetched", data.bytes);
+                        report.outcomes.push(SourceOutcome {
+                            status,
                             files: data.files,
                             bytes: data.bytes,
-                            crate_version: data.crate_version.clone(),
-                        },
-                    );
-                    (FetchStatus::Fetched, data.message)
-                };
-                report.files += data.files;
-                report.bytes += data.bytes;
-                metrics.incr("files_fetched", data.files);
-                metrics.incr("bytes_fetched", data.bytes);
-                report.outcomes.push(SourceOutcome {
-                    status,
-                    files: data.files,
-                    bytes: data.bytes,
-                    previous_files: previous.as_ref().map(|entry| entry.files),
-                    previous_bytes: previous.as_ref().map(|entry| entry.bytes),
-                    crate_version: data.crate_version,
-                    message,
-                    ..base
-                });
-                tracing::debug!(
-                    source = %source.id,
-                    elapsed_ms = started.elapsed().as_millis() as u64,
-                    "source ready"
-                );
-            }
-            Err(err) => {
-                metrics.error();
-                tracing::warn!(source = %source.id, error = %err, "source failed");
-                report.outcomes.push(SourceOutcome {
-                    status: FetchStatus::Failed,
-                    message: Some(format!("{err:#}")),
-                    ..base
-                });
+                            previous_files: previous.as_ref().map(|entry| entry.files),
+                            previous_bytes: previous.as_ref().map(|entry| entry.bytes),
+                            crate_version: data.crate_version,
+                            message,
+                            ..base_outcome(source)
+                        });
+                    }
+                    Err(err) => {
+                        metrics.error();
+                        tracing::warn!(source = %source.id, error = %err, "source failed");
+                        report.outcomes.push(SourceOutcome {
+                            status: FetchStatus::Failed,
+                            message: Some(format!("{err:#}")),
+                            ..base_outcome(source)
+                        });
+                    }
+                }
             }
         }
     }
@@ -382,6 +482,82 @@ pub fn run(
     metrics.incr("sources_unchanged", report.unchanged() as u64);
     metrics.incr("sources_pruned", report.pruned.len() as u64);
     Ok(report)
+}
+
+/// The skipped-by-default outcome skeleton for a source.
+fn base_outcome(source: &Source) -> SourceOutcome {
+    SourceOutcome {
+        id: source.id.clone(),
+        domain: source.domain.clone(),
+        mode: source.fetch.mode().to_string(),
+        status: FetchStatus::Skipped,
+        files: 0,
+        bytes: 0,
+        crate_version: None,
+        previous_files: None,
+        previous_bytes: None,
+        message: None,
+    }
+}
+
+/// Fetch one source without touching shared state (safe from worker threads).
+fn fetch_source(
+    project: &Project,
+    source: &Source,
+    lock: &LockFile,
+    options: &FetchOptions,
+    transport: &dyn HttpTransport,
+) -> Result<FetchedSource> {
+    tracing::info!(source = %source.id, mode = %source.fetch.mode(), "fetching source");
+    let started = std::time::Instant::now();
+    let previous = lock.sources.get(&source.id);
+    let fetched = match &source.fetch {
+        FetchSpec::RawGit {
+            repo,
+            include,
+            branch,
+        } => fetch_raw_git(
+            project,
+            source,
+            repo,
+            include,
+            branch.as_deref(),
+            options.offline,
+        ),
+        FetchSpec::Http {
+            url,
+            dest,
+            version_from,
+        } => resolve_http_url(
+            project,
+            lock,
+            url,
+            version_from.as_deref(),
+            transport,
+            options.offline,
+        )
+        .and_then(|url| {
+            fetch_http(
+                project,
+                source,
+                &url,
+                dest,
+                transport,
+                options.offline,
+                previous,
+            )
+        }),
+        FetchSpec::CratesApi { krate } => {
+            fetch_crates_api(project, source, krate, transport, options.offline, previous)
+        }
+    };
+    tracing::debug!(
+        source = %source.id,
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        ok = fetched.is_ok(),
+        "source ready"
+    );
+    fetched
 }
 
 /// Remove `references/<domain>/<id>` trees and lockfile entries for sources
@@ -686,6 +862,8 @@ fn fetch_raw_git(
         hash,
         crate_version: None,
         message: (oversized > 0).then(|| format!("{oversized} oversized file(s) skipped")),
+        etag: None,
+        last_modified: None,
     })
 }
 
@@ -747,18 +925,40 @@ fn fetch_http(
     dest_file: &str,
     transport: &dyn HttpTransport,
     offline: bool,
+    previous: Option<&LockEntry>,
 ) -> Result<FetchedSource> {
     let dest_root = project
         .references_dir()
         .join(&source.domain)
         .join(&source.id);
     let destination = dest_root.join(dest_file);
-    let bytes = if offline {
-        fs::read(&destination)
-            .with_context(|| format!("offline mode: no cached file at {}", destination.display()))?
+    let response = if offline {
+        HttpGet {
+            body: fs::read(&destination).with_context(|| {
+                format!("offline mode: no cached file at {}", destination.display())
+            })?,
+            ..HttpGet::default()
+        }
     } else {
-        transport.get(url)?
+        transport.get_conditional(
+            url,
+            previous.and_then(|entry| entry.etag.as_deref()),
+            previous.and_then(|entry| entry.last_modified.as_deref()),
+        )?
     };
+    if response.not_modified {
+        let previous = previous.context("304 Not Modified without a previous lock entry")?;
+        return Ok(FetchedSource {
+            files: 0,
+            bytes: 0,
+            hash: previous.hash.clone(),
+            crate_version: previous.crate_version.clone(),
+            message: Some("not modified (304)".to_string()),
+            etag: previous.etag.clone(),
+            last_modified: previous.last_modified.clone(),
+        });
+    }
+    let bytes = response.body;
     let limit = effective_max_file_bytes(source, project);
     if bytes.len() as u64 > limit {
         bail!(
@@ -778,6 +978,8 @@ fn fetch_http(
         hash: sha256(&bytes),
         crate_version: None,
         message: None,
+        etag: response.etag,
+        last_modified: response.last_modified,
     })
 }
 
@@ -848,18 +1050,41 @@ fn fetch_crates_api(
     krate: &str,
     transport: &dyn HttpTransport,
     offline: bool,
+    previous: Option<&LockEntry>,
 ) -> Result<FetchedSource> {
     let dest_root = project
         .references_dir()
         .join(&source.domain)
         .join(&source.id);
     let destination = dest_root.join("crate.json");
-    let payload = if offline {
-        fs::read(&destination)
-            .with_context(|| format!("offline mode: no cached file at {}", destination.display()))?
+    let url = format!("https://crates.io/api/v1/crates/{krate}");
+    let response = if offline {
+        HttpGet {
+            body: fs::read(&destination).with_context(|| {
+                format!("offline mode: no cached file at {}", destination.display())
+            })?,
+            ..HttpGet::default()
+        }
     } else {
-        transport.get(&format!("https://crates.io/api/v1/crates/{krate}"))?
+        transport.get_conditional(
+            &url,
+            previous.and_then(|entry| entry.etag.as_deref()),
+            previous.and_then(|entry| entry.last_modified.as_deref()),
+        )?
     };
+    if response.not_modified {
+        let previous = previous.context("304 Not Modified without a previous lock entry")?;
+        return Ok(FetchedSource {
+            files: 0,
+            bytes: 0,
+            hash: previous.hash.clone(),
+            crate_version: previous.crate_version.clone(),
+            message: Some("not modified (304)".to_string()),
+            etag: previous.etag.clone(),
+            last_modified: previous.last_modified.clone(),
+        });
+    }
+    let payload = response.body;
     let limit = effective_max_file_bytes(source, project);
     if payload.len() as u64 > limit {
         bail!(
@@ -887,6 +1112,8 @@ fn fetch_crates_api(
         hash: sha256(&bytes),
         crate_version: Some(version),
         message: None,
+        etag: response.etag,
+        last_modified: response.last_modified,
     })
 }
 
@@ -1082,6 +1309,8 @@ mod tests {
                             files: 1,
                             bytes: 1,
                             crate_version: None,
+                            etag: None,
+                            last_modified: None,
                         },
                     )
                 })
@@ -1131,30 +1360,86 @@ mod tests {
         assert_eq!(entry.files, 1);
     }
 
-    /// Transport that records every requested URL, so tests can assert which
-    /// endpoints were (not) hit.
+    /// Transport that records every requested URL and conditional header, so
+    /// tests can assert which endpoints were (not) hit and how many body bytes
+    /// were actually downloaded.
     struct RecordingTransport {
         body: Vec<u8>,
-        requested: std::cell::RefCell<Vec<String>>,
+        etag: Option<String>,
+        last_modified: Option<String>,
+        requested: std::sync::Mutex<Vec<String>>,
+        validators: std::sync::Mutex<Vec<(Option<String>, Option<String>)>>,
+        served_bytes: std::sync::atomic::AtomicU64,
     }
 
     impl RecordingTransport {
         fn new(body: &[u8]) -> Self {
+            Self::with_validators(body, None, None)
+        }
+
+        fn with_validators(body: &[u8], etag: Option<&str>, last_modified: Option<&str>) -> Self {
             Self {
                 body: body.to_vec(),
-                requested: std::cell::RefCell::new(Vec::new()),
+                etag: etag.map(str::to_string),
+                last_modified: last_modified.map(str::to_string),
+                requested: std::sync::Mutex::new(Vec::new()),
+                validators: std::sync::Mutex::new(Vec::new()),
+                served_bytes: std::sync::atomic::AtomicU64::new(0),
             }
         }
 
         fn requested(&self) -> Vec<String> {
-            self.requested.borrow().clone()
+            self.requested.lock().unwrap().clone()
+        }
+
+        fn validators(&self) -> Vec<(Option<String>, Option<String>)> {
+            self.validators.lock().unwrap().clone()
+        }
+
+        fn served_bytes(&self) -> u64 {
+            self.served_bytes.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        fn serve(&self, url: &str) -> Vec<u8> {
+            self.requested.lock().unwrap().push(url.to_string());
+            self.served_bytes
+                .fetch_add(self.body.len() as u64, std::sync::atomic::Ordering::SeqCst);
+            self.body.clone()
         }
     }
 
     impl HttpTransport for RecordingTransport {
         fn get(&self, url: &str) -> Result<Vec<u8>> {
-            self.requested.borrow_mut().push(url.to_string());
-            Ok(self.body.clone())
+            Ok(self.serve(url))
+        }
+
+        fn get_conditional(
+            &self,
+            url: &str,
+            etag: Option<&str>,
+            last_modified: Option<&str>,
+        ) -> Result<HttpGet> {
+            self.validators
+                .lock()
+                .unwrap()
+                .push((etag.map(str::to_string), last_modified.map(str::to_string)));
+            let matches_etag = etag.is_some() && etag == self.etag.as_deref();
+            let matches_last_modified =
+                last_modified.is_some() && last_modified == self.last_modified.as_deref();
+            if matches_etag || matches_last_modified {
+                // A 304 still is a request, but no body is transferred.
+                self.requested.lock().unwrap().push(url.to_string());
+                return Ok(HttpGet {
+                    not_modified: true,
+                    ..HttpGet::default()
+                });
+            }
+            Ok(HttpGet {
+                body: self.serve(url),
+                etag: self.etag.clone(),
+                last_modified: self.last_modified.clone(),
+                not_modified: false,
+            })
         }
     }
 
@@ -1180,6 +1465,8 @@ mod tests {
                     files: 1,
                     bytes: 1,
                     crate_version: Some(version.to_string()),
+                    etag: None,
+                    last_modified: None,
                 },
             )]
             .into_iter()
@@ -1316,6 +1603,215 @@ mod tests {
             lock_after.sources.get("demo").unwrap().fetched_at,
             fetched_at
         );
+    }
+
+    #[test]
+    fn http_conditional_get_sends_etag_and_skips_body_on_304() {
+        let fixture = project_with_sources(vec![http_source("demo")]);
+        let transport = RecordingTransport::with_validators(b"# Hello\n", Some("\"v1\""), None);
+        let mut first = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut first,
+        )
+        .unwrap();
+        assert_eq!(report.fetched(), 1, "{report:?}");
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        let entry = lock.sources.get("demo").unwrap();
+        assert_eq!(entry.etag.as_deref(), Some("\"v1\""));
+        let fetched_at = entry.fetched_at.clone();
+        let served = transport.served_bytes();
+
+        let mut second = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut second,
+        )
+        .unwrap();
+        assert_eq!(report.unchanged(), 1, "{report:?}");
+        assert_eq!(
+            transport.served_bytes(),
+            served,
+            "a 304 must not download the body again"
+        );
+        assert_eq!(
+            transport.validators(),
+            vec![(None, None), (Some("\"v1\"".to_string()), None)],
+            "the stored ETag is sent back as If-None-Match"
+        );
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        assert_eq!(lock.sources.get("demo").unwrap().fetched_at, fetched_at);
+        assert_eq!(transport.requested().len(), 2);
+    }
+
+    #[test]
+    fn http_conditional_get_sends_last_modified_without_etag() {
+        let modified = "Wed, 21 Oct 2015 07:28:00 GMT";
+        let fixture = project_with_sources(vec![http_source("demo")]);
+        let transport = RecordingTransport::with_validators(b"body", None, Some(modified));
+        let mut first = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut first,
+        )
+        .unwrap();
+        let served = transport.served_bytes();
+
+        let mut second = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut second,
+        )
+        .unwrap();
+        assert_eq!(report.unchanged(), 1, "{report:?}");
+        assert_eq!(transport.served_bytes(), served);
+        assert_eq!(
+            transport.validators().last().unwrap(),
+            &(None, Some(modified.to_string())),
+            "the stored Last-Modified is sent back as If-Modified-Since"
+        );
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        assert_eq!(
+            lock.sources.get("demo").unwrap().last_modified.as_deref(),
+            Some(modified)
+        );
+    }
+
+    #[test]
+    fn http_changed_etag_refetches_and_updates_lock() {
+        let fixture = project_with_sources(vec![http_source("demo")]);
+        let first = RecordingTransport::with_validators(b"one", Some("\"v1\""), None);
+        let mut first_metrics = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &first,
+            &mut first_metrics,
+        )
+        .unwrap();
+
+        let second = RecordingTransport::with_validators(b"two", Some("\"v2\""), None);
+        let mut second_metrics = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &second,
+            &mut second_metrics,
+        )
+        .unwrap();
+        assert_eq!(report.fetched(), 1, "{report:?}");
+        let stored =
+            fs::read_to_string(fixture.project.references_dir().join("core/demo/x.md")).unwrap();
+        assert_eq!(stored, "two");
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        assert_eq!(
+            lock.sources.get("demo").unwrap().etag.as_deref(),
+            Some("\"v2\"")
+        );
+    }
+
+    /// Transport that proves fetches overlap: every `get` waits at a barrier
+    /// that only releases once `jobs` requests are in flight.
+    struct ConcurrencyTransport {
+        active: std::sync::atomic::AtomicUsize,
+        max: std::sync::atomic::AtomicUsize,
+        barrier: std::sync::Barrier,
+        body: Vec<u8>,
+    }
+
+    impl ConcurrencyTransport {
+        fn new(jobs: usize) -> Self {
+            Self {
+                active: std::sync::atomic::AtomicUsize::new(0),
+                max: std::sync::atomic::AtomicUsize::new(0),
+                barrier: std::sync::Barrier::new(jobs),
+                body: b"x".to_vec(),
+            }
+        }
+
+        fn max_concurrent(&self) -> usize {
+            self.max.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl HttpTransport for ConcurrencyTransport {
+        fn get(&self, _url: &str) -> Result<Vec<u8>> {
+            let active = self
+                .active
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
+            self.max
+                .fetch_max(active, std::sync::atomic::Ordering::SeqCst);
+            self.barrier.wait();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            self.active
+                .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(self.body.clone())
+        }
+    }
+
+    #[test]
+    fn parallel_fetch_respects_jobs_and_keeps_declaration_order() {
+        let sources: Vec<Source> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|id| http_source(id))
+            .collect();
+        let fixture = project_with_sources(sources);
+        let transport = ConcurrencyTransport::new(2);
+        let options = FetchOptions {
+            jobs: 2,
+            ..FetchOptions::default()
+        };
+        let mut metrics = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut metrics).unwrap();
+
+        assert_eq!(report.failures(), 0, "{report:?}");
+        assert_eq!(report.fetched(), 4);
+        assert_eq!(transport.max_concurrent(), 2, "both workers must overlap");
+        let ids: Vec<&str> = report
+            .outcomes
+            .iter()
+            .map(|outcome| outcome.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            ["a", "b", "c", "d"],
+            "report order is declaration order"
+        );
+        for id in ["a", "b", "c", "d"] {
+            assert!(
+                fixture
+                    .project
+                    .references_dir()
+                    .join("core")
+                    .join(id)
+                    .join("x.md")
+                    .is_file()
+            );
+        }
+    }
+
+    #[test]
+    fn fetch_jobs_zero_is_clamped_to_sequential() {
+        let sources: Vec<Source> = ["a", "b"].iter().map(|id| http_source(id)).collect();
+        let fixture = project_with_sources(sources);
+        let transport = ConcurrencyTransport::new(1);
+        let options = FetchOptions {
+            jobs: 0,
+            ..FetchOptions::default()
+        };
+        let mut metrics = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut metrics).unwrap();
+        assert_eq!(report.fetched(), 2);
+        assert_eq!(transport.max_concurrent(), 1);
     }
 
     #[test]

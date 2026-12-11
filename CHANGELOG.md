@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Conditional GET for HTTP sources: `ETag`/`Last-Modified` are stored in the
+  lockfile and a `304 Not Modified` reuses the snapshot without downloading the
+  body again.
+- Bounded parallel fetch (`fetch --jobs`, default 4) with deterministic report
+  and lockfile ordering.
+- Per-source failure issues in the knowledge sync (opened on first failure,
+  updated on repeats, `needs-attention` after three, auto-closed on recovery).
+- Sync PRs now carry a `knowledge-sync` label, the owner as reviewer and a
+  review checklist; CODEOWNERS covers the synced paths.
 - Dioxus documentation sources auto-versioned from the crate line
   (`{line}`/`{version}` placeholders resolved from the lockfile or crates.io).
 - `deny.toml` plus a CI job running `cargo deny check` and `cargo audit`.

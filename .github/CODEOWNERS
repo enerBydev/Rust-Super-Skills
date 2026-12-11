@@ -1,1 +1,12 @@
+# Default owner for the whole repository.
 * @enerBydev
+
+# The automated knowledge-sync PR touches these paths. They stay owned by the
+# corpus owner so branch protection with "Require review from Code Owners"
+# blocks the merge until a human has reviewed the fetched diff (untrusted
+# content) and the lockfile drift.
+/references/ @enerBydev
+/sources/ @enerBydev
+/.ruststack/ @enerBydev
+/.github/workflows/ @enerBydev
+/scripts/ @enerBydev

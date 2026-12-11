@@ -401,6 +401,8 @@ mod tests {
                     files: 2,
                     bytes: 10,
                     crate_version: None,
+                    etag: None,
+                    last_modified: None,
                 },
             )]
             .into_iter()

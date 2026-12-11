@@ -23,6 +23,22 @@ green.
 6. Open a PR. Knowledge syncs from the automated pipeline are reviewed by a
    human before merge.
 
+## Knowledge sync PRs
+
+The weekly `knowledge-sync` workflow opens a PR against `main` when fetched
+knowledge changes. Fetched content is untrusted data: review the diff, never
+execute it. `.github/CODEOWNERS` assigns `references/`, `sources/`,
+`.ruststack/`, the workflows and `scripts/` to the maintainer, and the workflow
+requests that review explicitly (`--reviewer`) with a `knowledge-sync` label
+and a review checklist. Enable "Require review from Code Owners" in branch
+protection so the PR cannot merge without the owner's approval.
+
+Per-source failures are tracked as GitHub issues by
+`scripts/sync-failure-issues.sh`: the first failure opens one issue per source,
+every repeat bumps a hidden counter in the issue body, the `needs-attention`
+label is added after three consecutive failures, and the issue closes
+automatically when the source fetches successfully again.
+
 ## Benchmarks
 
 `ruststack` ships [criterion](https://bheisler.github.io/criterion.rs/book/)
