@@ -8,9 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- `ruststack new-skill <name> [--domain <domain>]`: scaffolds a skill, updates
-  the router and adds a golden routing case (rollback on write errors, EOL
-  preserved).
+- Dioxus documentation sources auto-versioned from the crate line
+  (`{line}`/`{version}` placeholders resolved from the lockfile or crates.io).
+- `deny.toml` plus a CI job running `cargo deny check` and `cargo audit`.
+- Multi-agent probe harness (`scripts/probe-agents.sh`) with expect/forbid
+  scoring, `--dry-run`, `--keep` and `--self-test`.
 - Per-domain `references/<domain>/SUMMARY.md` generated and verified by
   `ruststack index`.
 - Automated submodule-policy test: public CI never needs the private docs repo.

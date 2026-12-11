@@ -202,6 +202,18 @@ fetch = { mode = "raw-git", repo = "https://github.com/launchbadge/sqlx.git", in
 # ── UI / frontend ──────────────────────────────────────────────────────────
 
 [[source]]
+id = "dioxus-crate"
+name = "dioxus crate version"
+kind = "crate"
+domain = "meta"
+url = "https://crates.io/crates/dioxus"
+license = "MIT OR Apache-2.0"
+priority = 1
+tags = ["version", "dioxus"]
+enabled = true
+fetch = { mode = "crates-api", krate = "dioxus" }
+
+[[source]]
 id = "dioxus-docs"
 name = "Dioxus documentation index"
 kind = "docs"
@@ -368,18 +380,6 @@ priority = 1
 tags = ["news", "community"]
 enabled = true
 fetch = { mode = "http", url = "https://this-week-in-rust.org/rss.xml", dest = "rss.xml" }
-
-[[source]]
-id = "dioxus-crate"
-name = "dioxus crate version"
-kind = "crate"
-domain = "meta"
-url = "https://crates.io/crates/dioxus"
-license = "MIT OR Apache-2.0"
-priority = 1
-tags = ["version", "dioxus"]
-enabled = true
-fetch = { mode = "crates-api", krate = "dioxus" }
 
 [[source]]
 id = "axum-crate"

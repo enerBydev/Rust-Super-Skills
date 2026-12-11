@@ -822,8 +822,12 @@ fn resolve_crate_version(
         .filter(|source| {
             matches!(&source.fetch, FetchSpec::CratesApi { krate: k } if k.as_str() == krate)
         })
-        .find_map(|source| lock.sources.get(&source.id))
-        .and_then(|entry| entry.crate_version.clone());
+        .filter_map(|source| {
+            lock.sources
+                .get(&source.id)
+                .and_then(|entry| entry.crate_version.clone())
+        })
+        .next();
     if let Some(version) = locked {
         return Ok(version);
     }
