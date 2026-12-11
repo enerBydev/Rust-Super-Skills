@@ -72,7 +72,10 @@ pub fn create(project: &Project, name: &str, domain: &str) -> Result<NewSkillRep
         name: name.to_string(),
         domain: domain.to_string(),
         created: vec![format!("skills/{name}/SKILL.md")],
-        updated: vec!["SKILL.md".to_string(), "evals/golden.toml".to_string()],
+        updated: vec![
+            "SKILL.md (router)".to_string(),
+            "evals/golden.toml".to_string(),
+        ],
         eval_case: case_id,
     })
 }
@@ -89,13 +92,22 @@ fn validate_name(name: &str) -> Result<&str> {
             "invalid skill name `{name}`: use a lowercase slug (a-z, 0-9, -) without path separators"
         );
     }
+    if !name.chars().any(|c| c.is_ascii_alphanumeric()) {
+        bail!("invalid skill name `{name}`: must contain at least one letter or digit");
+    }
+    if name.starts_with('-') || name.ends_with('-') {
+        bail!("invalid skill name `{name}`: must not start or end with `-`");
+    }
+    if name.contains("--") {
+        bail!("invalid skill name `{name}`: must not contain consecutive `-`");
+    }
     Ok(name)
 }
 
 fn validate_domain(domain: &str) -> Result<&str> {
     if domain == "meta" {
         bail!(
-            "domain `meta` is reserved for the router; choose one of: {}",
+            "domain `meta` is a source domain, not a skill domain; choose one of: {}",
             SKILL_DOMAINS.join(", ")
         );
     }
@@ -159,26 +171,45 @@ fn add_router_related(text: &str, name: &str) -> Result<String> {
         bail!("router SKILL.md has no `related:` line to extend");
     }
 
-    let mut out = lines.join("\n");
+    let eol = dominant_eol(text);
+    let mut out = lines.join(eol);
     if text.ends_with('\n') {
-        out.push('\n');
+        out.push_str(eol);
     }
     Ok(out)
 }
 
 /// Append one `[[case]]` block, keeping the existing formatting intact.
 fn append_eval_case(text: &str, name: &str, domain: &str, case_id: &str) -> String {
-    let mut out = text.to_string();
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
+    let eol = dominant_eol(text);
+    let mut out = normalize_eol(text, eol);
     if !out.trim().is_empty() {
-        out.push('\n');
+        if !out.ends_with(eol) {
+            out.push_str(eol);
+        }
+        out.push_str(eol);
     }
     out.push_str(&format!(
-        "[[case]]\nid = \"{case_id}\"\nprompt = \"Apply the {name} skill to a {domain} Rust problem\"\nskill = \"{name}\"\nexpect_triggers = [\"{name}\"]\n"
+        "[[case]]{eol}id = \"{case_id}\"{eol}prompt = \"Apply the {name} skill to a {domain} Rust problem\"{eol}skill = \"{name}\"{eol}expect_triggers = [\"{name}\"]{eol}"
     ));
     out
+}
+
+/// Dominant line ending of a document (CRLF only when it is the majority).
+fn dominant_eol(text: &str) -> &'static str {
+    let crlf = text.matches("\r\n").count();
+    let lf = text.matches('\n').count() - crlf;
+    if crlf > lf { "\r\n" } else { "\n" }
+}
+
+/// Rewrite every line ending to `eol`.
+fn normalize_eol(text: &str, eol: &str) -> String {
+    let lf = text.replace("\r\n", "\n");
+    if eol == "\n" {
+        lf
+    } else {
+        lf.replace('\n', "\r\n")
+    }
 }
 
 fn render_skill(name: &str, domain: &str) -> String {
@@ -186,7 +217,7 @@ fn render_skill(name: &str, domain: &str) -> String {
     format!(
         "---\n\
          name: {name}\n\
-         description: TODO: one sentence on when an agent should load the {name} skill for {domain} tasks.\n\
+         description: \"TODO: one sentence on when an agent should load the {name} skill for {domain} tasks.\"\n\
          version: 0.1.0\n\
          domain: {domain}\n\
          triggers: [{name}]\n\
@@ -266,6 +297,12 @@ mod tests {
         assert_eq!(fm.str("name"), Some("rust-demo"));
         assert_eq!(fm.str("domain"), Some("web"));
         assert_eq!(fm.str("version"), Some("0.1.0"));
+        assert!(
+            fm.str("description")
+                .unwrap_or_default()
+                .starts_with("TODO:"),
+            "description should be an actionable placeholder"
+        );
         assert_eq!(fm.list("triggers"), &["rust-demo".to_string()]);
         assert!(fm.list("requires").is_empty());
         assert!(fm.list("related").is_empty());
@@ -286,6 +323,33 @@ mod tests {
 
         let validation = crate::validate::validate(&fixture.project).unwrap();
         assert!(validation.ok(), "{:?}", validation.errors);
+    }
+
+    #[test]
+    fn preserves_crlf_line_endings_in_router_and_golden() {
+        let fixture = project_with_sources(Vec::new());
+        let router = fixture.project.router_path();
+        let golden = fixture.project.path("evals/golden.toml");
+        for path in [&router, &golden] {
+            let text = std::fs::read_to_string(path).unwrap().replace('\n', "\r\n");
+            std::fs::write(path, text).unwrap();
+        }
+
+        create(&fixture.project, "rust-demo", "core").unwrap();
+
+        for path in [&router, &golden] {
+            let content = std::fs::read_to_string(path).unwrap();
+            assert!(
+                content.contains("\r\n"),
+                "missing CRLF in {}",
+                path.display()
+            );
+            assert!(
+                !content.replace("\r\n", "").contains('\n'),
+                "mixed line endings in {}",
+                path.display()
+            );
+        }
     }
 
     #[test]
@@ -323,6 +387,10 @@ mod tests {
         let fixture = project_with_sources(Vec::new());
         for name in [
             "",
+            "-",
+            "--",
+            "a-",
+            "-a",
             "Rust-Demo",
             "rust_demo",
             "rust/demo",
@@ -344,7 +412,7 @@ mod tests {
     fn rejects_invalid_domains() {
         let fixture = project_with_sources(Vec::new());
         let err = create(&fixture.project, "rust-demo", "meta").unwrap_err();
-        assert!(err.to_string().contains("reserved"), "{err}");
+        assert!(err.to_string().contains("source domain"), "{err}");
         assert!(create(&fixture.project, "rust-demo", "nope").is_err());
         assert!(!fixture.project.path("skills/rust-demo").exists());
     }
