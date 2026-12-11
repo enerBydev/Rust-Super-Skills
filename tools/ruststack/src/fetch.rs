@@ -290,9 +290,19 @@ pub fn run(
                 branch.as_deref(),
                 options.offline,
             ),
-            FetchSpec::Http { url, dest } => {
-                fetch_http(project, source, url, dest, transport, options.offline)
-            }
+            FetchSpec::Http {
+                url,
+                dest,
+                version_from,
+            } => resolve_http_url(
+                project,
+                &lock,
+                url,
+                version_from.as_deref(),
+                transport,
+                options.offline,
+            )
+            .and_then(|url| fetch_http(project, source, &url, dest, transport, options.offline)),
             FetchSpec::CratesApi { krate } => {
                 fetch_crates_api(project, source, krate, transport, options.offline)
             }
@@ -771,6 +781,63 @@ fn fetch_http(
     })
 }
 
+/// Expand `{version}` and `{line}` in an HTTP source URL from the crate
+/// version behind `version_from`. URLs without placeholders pass through.
+fn resolve_http_url(
+    project: &Project,
+    lock: &LockFile,
+    url: &str,
+    version_from: Option<&str>,
+    transport: &dyn HttpTransport,
+    offline: bool,
+) -> Result<String> {
+    match version_from {
+        Some(krate) if url.contains("{version}") || url.contains("{line}") => {
+            let version = resolve_crate_version(project, lock, krate, transport, offline)?;
+            Ok(url
+                .replace("{version}", &version)
+                .replace("{line}", &crate::versions::version_line(&version)))
+        }
+        _ => Ok(url.to_string()),
+    }
+}
+
+/// Resolve the crate version behind an HTTP source's `version_from`.
+///
+/// Prefers the `crate_version` recorded in the lockfile for a matching
+/// `crates-api` source, so a normal fetch never re-asks crates.io. Without a
+/// locked version it queries crates.io (`max_stable_version`, falling back to
+/// `max_version`). Offline mode never touches the network.
+fn resolve_crate_version(
+    project: &Project,
+    lock: &LockFile,
+    krate: &str,
+    transport: &dyn HttpTransport,
+    offline: bool,
+) -> Result<String> {
+    let locked = project
+        .sources
+        .sources
+        .iter()
+        .filter(|source| {
+            matches!(&source.fetch, FetchSpec::CratesApi { krate: k } if k.as_str() == krate)
+        })
+        .find_map(|source| lock.sources.get(&source.id))
+        .and_then(|entry| entry.crate_version.clone());
+    if let Some(version) = locked {
+        return Ok(version);
+    }
+    if offline {
+        bail!("offline mode: no locked version for crate `{krate}` (needed by version_from)");
+    }
+    let payload = transport
+        .get(&format!("https://crates.io/api/v1/crates/{krate}"))
+        .with_context(|| format!("resolving version for crate `{krate}` from crates.io"))?;
+    let value: serde_json::Value = serde_json::from_slice(&payload)
+        .with_context(|| format!("parsing crates.io JSON for `{krate}`"))?;
+    crates_api_version(&value, krate)
+}
+
 fn fetch_crates_api(
     project: &Project,
     source: &Source,
@@ -1058,6 +1125,160 @@ mod tests {
         let entry = lock.sources.get("demo").unwrap();
         assert_eq!(entry.hash, sha256(b"# Hello\n"));
         assert_eq!(entry.files, 1);
+    }
+
+    /// Transport that records every requested URL, so tests can assert which
+    /// endpoints were (not) hit.
+    struct RecordingTransport {
+        body: Vec<u8>,
+        requested: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl RecordingTransport {
+        fn new(body: &[u8]) -> Self {
+            Self {
+                body: body.to_vec(),
+                requested: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+
+        fn requested(&self) -> Vec<String> {
+            self.requested.borrow().clone()
+        }
+    }
+
+    impl HttpTransport for RecordingTransport {
+        fn get(&self, url: &str) -> Result<Vec<u8>> {
+            self.requested.borrow_mut().push(url.to_string());
+            Ok(self.body.clone())
+        }
+    }
+
+    fn versioned_http_source(url: &str, krate: &str) -> Source {
+        source_with(
+            FetchSpec::Http {
+                url: url.to_string(),
+                dest: "llms.txt".to_string(),
+                version_from: Some(krate.to_string()),
+            },
+            "ui",
+        )
+    }
+
+    fn lock_with_crate_version(id: &str, version: &str) -> LockFile {
+        LockFile {
+            version: 1,
+            sources: [(
+                id.to_string(),
+                LockEntry {
+                    fetched_at: "2026-01-01T00:00:00Z".to_string(),
+                    hash: "h".to_string(),
+                    files: 1,
+                    bytes: 1,
+                    crate_version: Some(version.to_string()),
+                },
+            )]
+            .into_iter()
+            .collect(),
+        }
+    }
+
+    #[test]
+    fn http_version_from_uses_locked_crate_version() {
+        let docs = versioned_http_source("https://dioxuslabs.com/learn/{line}/llms.txt", "dioxus");
+        let mut krate = source_with(
+            FetchSpec::CratesApi {
+                krate: "dioxus".to_string(),
+            },
+            "meta",
+        );
+        krate.id = "dioxus-crate".to_string();
+        let fixture = project_with_sources(vec![docs, krate]);
+        lock_with_crate_version("dioxus-crate", "0.7.10")
+            .save(&fixture.project.lock_path())
+            .unwrap();
+
+        let transport = RecordingTransport::new(b"# Dioxus\n");
+        let options = FetchOptions {
+            sources: vec!["demo".to_string()],
+            ..FetchOptions::default()
+        };
+        let mut metrics = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut metrics).unwrap();
+
+        assert_eq!(report.failures(), 0, "{report:?}");
+        assert_eq!(
+            transport.requested(),
+            vec!["https://dioxuslabs.com/learn/0.7/llms.txt".to_string()]
+        );
+    }
+
+    #[test]
+    fn http_version_from_queries_crates_io_once_without_lock() {
+        let docs = versioned_http_source(
+            "https://dioxuslabs.com/learn/{line}/llms-{version}.txt",
+            "dioxus",
+        );
+        let mut krate = source_with(
+            FetchSpec::CratesApi {
+                krate: "dioxus".to_string(),
+            },
+            "meta",
+        );
+        krate.id = "dioxus-crate".to_string();
+        let fixture = project_with_sources(vec![docs, krate]);
+
+        let transport = RecordingTransport::new(
+            br#"{"crate":{"max_stable_version":"0.7.10","max_version":"0.8.0"}}"#,
+        );
+        let options = FetchOptions {
+            sources: vec!["demo".to_string()],
+            ..FetchOptions::default()
+        };
+        let mut metrics = metrics();
+        let report = run(&fixture.project, &options, &transport, &mut metrics).unwrap();
+
+        assert_eq!(report.failures(), 0, "{report:?}");
+        assert_eq!(
+            transport.requested(),
+            vec![
+                "https://crates.io/api/v1/crates/dioxus".to_string(),
+                "https://dioxuslabs.com/learn/0.7/llms-0.7.10.txt".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn http_version_from_unknown_crate_fails_naming_it() {
+        let docs = versioned_http_source(
+            "https://dioxuslabs.com/learn/{line}/llms.txt",
+            "not-a-crate",
+        );
+        let fixture = project_with_sources(vec![docs]);
+        let transport = RecordingTransport::new(br#"{"crate":{"id":"not-a-crate"}}"#);
+        let mut metrics = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut metrics,
+        )
+        .unwrap();
+
+        assert_eq!(report.failures(), 1, "{report:?}");
+        let message = report.outcomes[0].message.as_deref().unwrap();
+        assert!(message.contains("not-a-crate"), "{message}");
+        assert_eq!(
+            transport.requested(),
+            vec!["https://crates.io/api/v1/crates/not-a-crate".to_string()]
+        );
+        assert!(
+            !fixture
+                .project
+                .references_dir()
+                .join("ui/demo/llms.txt")
+                .exists()
+        );
     }
 
     #[test]

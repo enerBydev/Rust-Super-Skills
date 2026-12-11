@@ -92,6 +92,7 @@ pub fn http_source(id: &str) -> Source {
         fetch: FetchSpec::Http {
             url: "https://example.com/x.md".to_string(),
             dest: "x.md".to_string(),
+            version_from: None,
         },
     }
 }

@@ -108,7 +108,11 @@ impl SourcesFile {
                         ));
                     }
                 }
-                FetchSpec::Http { url, dest } => {
+                FetchSpec::Http {
+                    url,
+                    dest,
+                    version_from,
+                } => {
                     if !(url.starts_with("http://") || url.starts_with("https://")) {
                         errors.push(format!(
                             "source `{}`: http url must start with http(s)://",
@@ -118,6 +122,15 @@ impl SourcesFile {
                     if dest.trim().is_empty() || dest.contains("..") {
                         errors.push(format!(
                             "source `{}`: http dest must be a non-empty relative file name",
+                            source.id
+                        ));
+                    }
+                    if version_from
+                        .as_deref()
+                        .is_some_and(|krate| krate.trim().is_empty())
+                    {
+                        errors.push(format!(
+                            "source `{}`: http version_from must name a crate",
                             source.id
                         ));
                     }
@@ -209,6 +222,11 @@ pub enum FetchSpec {
     Http {
         url: String,
         dest: String,
+        /// Crate whose resolved version fills the `{version}` and `{line}`
+        /// placeholders in `url` (`{line}` is the compatibility line, e.g.
+        /// `0.7.10 -> 0.7`).
+        #[serde(default)]
+        version_from: Option<String>,
     },
     CratesApi {
         krate: String,
@@ -276,6 +294,33 @@ mod tests {
         assert_eq!(file.sources[0].priority, 3);
         assert!(file.sources[0].max_file_bytes.is_none());
         assert_eq!(file.sources[1].fetch.mode(), "http");
+        match &file.sources[1].fetch {
+            FetchSpec::Http { version_from, .. } => assert!(version_from.is_none()),
+            other => panic!("expected http, got {other:?}"),
+        }
+        assert!(file.validate().is_empty(), "{:?}", file.validate());
+    }
+
+    #[test]
+    fn parses_http_version_from() {
+        let file = parse(
+            r#"
+            [[source]]
+            id = "docs"
+            name = "Docs"
+            kind = "docs"
+            domain = "ui"
+            url = "https://example.com"
+            license = "MIT"
+            fetch = { mode = "http", url = "https://example.com/{line}/llms.txt", dest = "llms.txt", version_from = "dioxus" }
+            "#,
+        );
+        match &file.sources[0].fetch {
+            FetchSpec::Http { version_from, .. } => {
+                assert_eq!(version_from.as_deref(), Some("dioxus"));
+            }
+            other => panic!("expected http, got {other:?}"),
+        }
         assert!(file.validate().is_empty(), "{:?}", file.validate());
     }
 

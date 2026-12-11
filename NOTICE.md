@@ -103,7 +103,7 @@ upstream URL for the original terms.
 ### `dioxus-docs`
 
 - Name: Dioxus documentation index
-- Upstream: https://dioxuslabs.com/learn/0.7
+- Upstream: https://dioxuslabs.com/learn
 - License: MIT OR Apache-2.0
 - Fetched: 2026-12-08T07:07:17Z
 
@@ -113,7 +113,7 @@ upstream URL for the original terms.
 ### `dioxus-docs-full`
 
 - Name: Dioxus documentation (full text)
-- Upstream: https://dioxuslabs.com/learn/0.7
+- Upstream: https://dioxuslabs.com/learn
 - License: MIT OR Apache-2.0
 - Fetched: 2026-12-08T17:20:34Z
 
