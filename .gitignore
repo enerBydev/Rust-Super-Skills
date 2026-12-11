@@ -11,6 +11,9 @@
 # Agent feedback is local until curated
 inbox/feedback.jsonl
 
+# Probe transcripts and sandboxes are local run artifacts
+reports/
+
 # Editor / OS noise
 .DS_Store
 *.swp
