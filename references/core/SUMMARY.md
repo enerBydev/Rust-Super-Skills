@@ -8,6 +8,7 @@
 | anyhow | 1 | 5.9 KiB | 2026-12-08T08:13:04Z | - | MIT OR Apache-2.0 |
 | api-guidelines | 15 | 90.1 KiB | 2026-12-10T08:17:07Z | - | MIT OR Apache-2.0 |
 | edition-guide | 56 | 188.6 KiB | 2026-12-10T08:17:05Z | - | MIT OR Apache-2.0 |
+| embassy | 1 | 8.9 KiB | 2026-12-11T21:07:53Z | - | MIT OR Apache-2.0 |
 | rust-book | 112 | 1.2 MiB | 2026-12-08T08:13:00Z | - | MIT OR Apache-2.0 |
 | rust-embedded-book | 45 | 214.8 KiB | 2026-12-08T08:13:23Z | - | MIT OR Apache-2.0 |
 | rust-reference | 121 | 1.1 MiB | 2026-12-08T08:13:01Z | - | MIT OR Apache-2.0 |
@@ -16,4 +17,4 @@
 | thiserror | 1 | 7.3 KiB | 2026-12-08T08:13:03Z | - | MIT OR Apache-2.0 |
 | unsafe-code-guidelines | 14 | 27.8 KiB | 2026-12-10T08:17:08Z | - | MIT OR Apache-2.0 |
 
-Totals: 10 sources, 440 files, 3.1 MiB.
+Totals: 11 sources, 441 files, 3.1 MiB.

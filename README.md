@@ -20,8 +20,10 @@ skills/ + adapters/ ──► ruststack install ──► AGENTS.md · .opencode
 
 ## Qué incluye
 
-- **Router + 6 skills de dominio**: `rust-core`, `rust-async`, `rust-web`,
-  `dioxus`, `rust-data`, `rust-tooling`.
+- **Router + 14 skills de dominio**: `rust-core`, `rust-async`, `rust-web`,
+  `dioxus`, `rust-data`, `rust-tooling`, `rust-macros`, `rust-performance`,
+  `rust-ffi`, `rust-security`, `rust-games`, `rust-embedded`, `rust-ml`,
+  `rust-blockchain`.
 - **Conocimiento generado** desde fuentes canónicas con procedencia, hash y
   fecha (`references/`).
 - **CLI `ruststack`**: valida, descarga, indexa, instala, audita y mide.

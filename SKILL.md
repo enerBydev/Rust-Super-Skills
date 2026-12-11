@@ -3,9 +3,9 @@ name: rust-super-skills
 description: Router for the Rust fullstack knowledge skills. Use when a task involves Rust, Cargo, async/Tokio, web APIs (Axum/SQLx), Dioxus UI, databases or Rust tooling; it selects the right domain skill and knowledge references.
 version: 0.1.0
 domain: router
-triggers: [rust, cargo, tokio, axum, dioxus, sqlx, serde, wasm, clippy, miri, borrow checker, lifetime]
+triggers: [rust, cargo, tokio, axum, dioxus, sqlx, serde, wasm, clippy, miri, borrow checker, lifetime, macro, bevy, ffi, no_std, jwt, benchmark, tensor, blockchain]
 requires: []
-related: [rust-core, rust-async, rust-web, dioxus, rust-data, rust-tooling]
+related: [rust-core, rust-async, rust-web, dioxus, rust-data, rust-tooling, rust-macros, rust-performance, rust-ffi, rust-security, rust-games, rust-embedded, rust-ml, rust-blockchain]
 sources: [rust-book, rust-reference, dioxus-docs]
 ---
 
@@ -24,6 +24,14 @@ Entry point for the Rust fullstack knowledge pack. Load this first, then load
 | Dioxus, RSX, components, signals, router, server functions, SSR/hydration, `dx` | `dioxus` |
 | SQLx/Diesel/SeaORM, migrations, transactions, Polars, data modeling | `rust-data` |
 | Cargo, workspaces, fmt/clippy, nextest, proptest, criterion, Miri, CI, release | `rust-tooling` |
+| Macros, `macro_rules!`, derive/attribute/function-like proc macros, hygiene, spans | `rust-macros` |
+| Benchmarks, profiling, allocations, latency, throughput, release profiles | `rust-performance` |
+| FFI, C interop, `repr(C)`, bindgen/cbindgen, ownership across languages | `rust-ffi` |
+| AuthN/AuthZ, JWT, secrets, injection, dependency audit, secure defaults | `rust-security` |
+| Games, Bevy, ECS, assets, fixed timestep, wasm games | `rust-games` |
+| Embedded, `no_std`, MCUs, Embassy, interrupts, `defmt`, firmware | `rust-embedded` |
+| ML, tensors, inference, embeddings, training pipelines, feature prep | `rust-ml` |
+| Blockchain, smart contracts, wallets, transaction signing, replay protection | `rust-blockchain` |
 
 ## Loading protocol
 

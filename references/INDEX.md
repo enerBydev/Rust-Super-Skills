@@ -10,6 +10,7 @@
 | core | anyhow | 1 | 5.9 KiB | 2026-12-08T08:13:04Z | - | MIT OR Apache-2.0 |
 | core | api-guidelines | 15 | 90.1 KiB | 2026-12-10T08:17:07Z | - | MIT OR Apache-2.0 |
 | core | edition-guide | 56 | 188.6 KiB | 2026-12-10T08:17:05Z | - | MIT OR Apache-2.0 |
+| core | embassy | 1 | 8.9 KiB | 2026-12-11T21:07:53Z | - | MIT OR Apache-2.0 |
 | core | rust-book | 112 | 1.2 MiB | 2026-12-08T08:13:00Z | - | MIT OR Apache-2.0 |
 | core | rust-embedded-book | 45 | 214.8 KiB | 2026-12-08T08:13:23Z | - | MIT OR Apache-2.0 |
 | core | rust-reference | 121 | 1.1 MiB | 2026-12-08T08:13:01Z | - | MIT OR Apache-2.0 |
@@ -17,7 +18,9 @@
 | core | style-guide | 11 | 62.0 KiB | 2026-12-10T08:17:24Z | - | MIT OR Apache-2.0 |
 | core | thiserror | 1 | 7.3 KiB | 2026-12-08T08:13:03Z | - | MIT OR Apache-2.0 |
 | core | unsafe-code-guidelines | 14 | 27.8 KiB | 2026-12-10T08:17:08Z | - | MIT OR Apache-2.0 |
+| data | diesel | 1 | 8.8 KiB | 2026-12-11T21:07:52Z | - | MIT OR Apache-2.0 |
 | data | polars | 1 | 7.0 KiB | 2026-12-08T08:13:18Z | - | MIT |
+| data | sea-orm | 1 | 156.7 KiB | 2026-12-11T21:07:52Z | - | MIT OR Apache-2.0 |
 | data | sqlx | 1 | 18.9 KiB | 2026-12-08T08:13:10Z | - | MIT OR Apache-2.0 |
 | meta | axum-crate | 1 | 101 B | 2026-12-10T04:45:19Z | 0.8.9 | MIT |
 | meta | dioxus-crate | 1 | 112 B | 2026-12-10T04:45:19Z | 0.7.10 | MIT OR Apache-2.0 |
@@ -28,12 +31,16 @@
 | tooling | clap | 1 | 1.8 KiB | 2026-12-08T08:13:19Z | - | MIT OR Apache-2.0 |
 | tooling | clippy-book | 37 | 246.4 KiB | 2026-12-10T08:17:14Z | - | MIT OR Apache-2.0 |
 | tooling | rustc-book | 170 | 820.9 KiB | 2026-12-10T08:17:20Z | - | MIT OR Apache-2.0 |
+| ui | bevy | 1 | 7.5 KiB | 2026-12-11T21:07:53Z | - | MIT OR Apache-2.0 |
 | ui | dioxus-docs | 1 | 12.3 KiB | 2026-12-08T07:07:17Z | - | MIT OR Apache-2.0 |
 | ui | dioxus-docs-full | 1 | 1.8 MiB | 2026-12-08T17:20:34Z | - | MIT OR Apache-2.0 |
 | ui | dioxus-repo | 1 | 11.7 KiB | 2026-12-08T08:13:13Z | - | MIT OR Apache-2.0 |
 | ui | leptos-book | 60 | 440.5 KiB | 2026-12-08T08:13:14Z | - | MIT |
+| ui | ratatui | 1 | 8.3 KiB | 2026-12-11T21:07:53Z | - | MIT |
 | ui | wasm-bindgen | 154 | 402.2 KiB | 2026-12-08T08:13:21Z | - | MIT OR Apache-2.0 |
 | web | axum | 20 | 86.0 KiB | 2026-12-08T07:06:39Z | - | MIT |
+| web | moonzoon | 1 | 7.0 KiB | 2026-12-11T21:07:52Z | - | MIT |
 | web | serde | 1 | 4.3 KiB | 2026-12-08T08:13:09Z | - | MIT OR Apache-2.0 |
+| web | tauri | 1 | 2.7 KiB | 2026-12-11T21:07:51Z | - | MIT OR Apache-2.0 |
 
-Totals: 30 sources, 1058 files, 9.3 MiB.
+Totals: 37 sources, 1065 files, 9.5 MiB.

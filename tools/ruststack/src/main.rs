@@ -144,6 +144,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             force,
             check,
             with_references,
+            references_for,
             with_cli,
             max_bundle_bytes,
         } => {
@@ -155,6 +156,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 check: *check,
                 with_references: *with_references,
                 with_cli: *with_cli,
+                references_for: references_for.clone(),
                 max_bundle_bytes: *max_bundle_bytes,
             };
             let report = install::install(project, &options)?;
