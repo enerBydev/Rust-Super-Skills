@@ -8,6 +8,9 @@
 # Observability runtime data (metrics are ephemeral; the lock is committed)
 .ruststack/metrics.jsonl
 
+# Generated symbol index (rebuild with `ruststack symbols build`)
+.ruststack/symbols.json
+
 # Agent feedback is local until curated
 inbox/feedback.jsonl
 

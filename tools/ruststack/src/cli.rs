@@ -140,7 +140,7 @@ pub enum Command {
 
     /// Search the knowledge snapshot for a term.
     Search {
-        /// Term to look for (case-insensitive).
+        /// Term to look for (case-insensitive, BM25-ranked).
         query: String,
         /// Restrict to a domain (core, async, web, ui, data, tooling, meta).
         #[arg(long)]
@@ -151,6 +151,48 @@ pub enum Command {
         /// Maximum hits (0 = all).
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// Lines of surrounding context per hit.
+        #[arg(long, default_value_t = 0)]
+        context: usize,
+        /// Approximate token budget for hits (0 = unlimited).
+        #[arg(long, default_value_t = 4000)]
+        token_budget: usize,
+        /// Maximum hits kept per file (0 = unlimited).
+        #[arg(long, default_value_t = 3)]
+        max_per_file: usize,
+        /// Use external embeddings when available, else fall back to BM25.
+        #[arg(long)]
+        semantic: bool,
+    },
+
+    /// Retrieve minimal context for a question and render an agent prompt.
+    Ask {
+        /// Question or task description.
+        query: String,
+        /// Restrict retrieval to a domain.
+        #[arg(long)]
+        domain: Option<String>,
+        /// Restrict retrieval to a source id.
+        #[arg(long)]
+        source: Option<String>,
+        /// Maximum retrieved snippets.
+        #[arg(long, default_value_t = 6)]
+        limit: usize,
+        /// Lines of surrounding context per snippet.
+        #[arg(long, default_value_t = 1)]
+        context: usize,
+        /// Approximate token budget for retrieved context.
+        #[arg(long, default_value_t = 2000)]
+        token_budget: usize,
+    },
+
+    /// Serve the knowledge pack over the Model Context Protocol (stdio).
+    Mcp,
+
+    /// Build or query the symbol index (rustdoc JSON, Markdown fallback).
+    Symbols {
+        #[command(subcommand)]
+        action: SymbolsAction,
     },
 
     /// Rank domain skills for a query using trigger metadata.
@@ -184,6 +226,20 @@ pub enum Command {
     Eval,
 }
 
+#[derive(Debug, Subcommand)]
+pub enum SymbolsAction {
+    /// Build `.ruststack/symbols.json` from rustdoc JSON (or Markdown headings).
+    Build,
+    /// Look up a symbol by full path, `::` suffix or substring.
+    Query {
+        /// Symbol to find, e.g. `axum::middleware::from_fn`.
+        symbol: String,
+        /// Maximum matches.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+}
+
 impl Command {
     /// Stable command name used in metrics.
     pub fn name(&self) -> &'static str {
@@ -200,6 +256,9 @@ impl Command {
             Command::Lint { .. } => "lint",
             Command::VersionDrift { .. } => "version-drift",
             Command::Search { .. } => "search",
+            Command::Ask { .. } => "ask",
+            Command::Mcp => "mcp",
+            Command::Symbols { .. } => "symbols",
             Command::Route { .. } => "route",
             Command::Scan { .. } => "scan",
             Command::Metrics => "metrics",

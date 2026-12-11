@@ -52,6 +52,38 @@ cargo run -p ruststack -- lint
 cargo run -p ruststack -- scan --strict
 ```
 
+## Recuperación y contexto
+
+Pipeline de recuperación determinista y offline sobre `references/`:
+
+```bash
+# Búsqueda con ranking BM25, contexto y presupuesto de tokens
+cargo run -p ruststack -- search "borrow checker" --context 2 --token-budget 4000
+cargo run -p ruststack -- search axum --domain web --max-per-file 3
+
+# Contexto mínimo + plantilla lista para el agente (sin LLM propio)
+cargo run -p ruststack -- ask "middleware de auth en axum"
+
+# Servidor MCP por stdio (tools: search, route, status)
+cargo run -p ruststack -- mcp
+
+# Índice de símbolos (rustdoc JSON si existe; si no, headings Markdown)
+cargo run -p ruststack -- symbols build
+cargo run -p ruststack -- symbols query axum::middleware::from_fn
+```
+
+- `search` ordena por BM25, deduplica por archivo (`--max-per-file`), añade
+  `--context N` y respeta `--token-budget`; los recortes se marcan como
+  `truncated`. Sin tokens útiles en la consulta cae a substring.
+- `--semantic` usa embeddings **externos**: `.ruststack/embeddings.json`
+  (formato documentado en `tools/ruststack/src/semantic.rs`) más
+  `RUSTSTACK_EMBED_CMD` para vectorizar la consulta. Sin ambos cae a BM25 y lo
+  indica en `note`: el pack no incluye modelo de embeddings y no finge calidad
+  semántica.
+- `mcp` habla JSON-RPC 2.0 sobre stdio, sin binario extra en PATH.
+- `symbols build` indexa JSON de rustdoc si alguna fuente lo descarga; hoy el
+  snapshot es Markdown, así que indexa headings como best-effort y lo reporta.
+
 ## Estructura
 
 ```

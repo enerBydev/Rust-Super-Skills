@@ -470,3 +470,181 @@ fn verify_digest_anchor_from_flag_and_env() {
     assert!(value["digest_ok"].as_bool().unwrap());
     assert!(value["expected_digest"].is_null());
 }
+
+/// Run the binary with stdin piped, for protocol servers.
+fn run_with_stdin(cwd: &Path, args: &[&str], input: &str) -> Output {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ruststack"))
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn ruststack");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().expect("wait for ruststack")
+}
+
+#[test]
+fn search_ranks_with_context_and_token_budget() {
+    let pack = test_pack();
+    let dir = pack.path().join("references/core/demo");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("signals.md"),
+        "intro\nDioxus signals drive the UI\noutro\nplain line\nanother signal here\n",
+    )
+    .unwrap();
+
+    let output = run(
+        pack.path(),
+        &["--json", "search", "signal", "--context", "1"],
+    );
+    assert!(output.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["mode"], "bm25");
+    assert_eq!(value["hits"].as_array().unwrap().len(), 2);
+    let lines: Vec<u64> = value["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["line"].as_u64().unwrap())
+        .collect();
+    assert!(lines.contains(&2) && lines.contains(&5), "{lines:?}");
+    let intro_hit = value["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|hit| hit["line"] == 2)
+        .unwrap();
+    assert!(
+        intro_hit["context"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line == "intro")
+    );
+
+    let output = run(
+        pack.path(),
+        &["--json", "search", "signal", "--token-budget", "5"],
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["truncated"], true);
+    assert!(value["estimated_tokens"].as_u64().unwrap() > 0);
+
+    // Semantic mode without an embeddings file is an explicit BM25 fallback.
+    let output = run(pack.path(), &["--json", "search", "signal", "--semantic"]);
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["mode"], "bm25");
+    assert!(value["note"].as_str().unwrap().contains("embeddings"));
+}
+
+#[test]
+fn ask_prints_a_prompt_with_routing_and_context() {
+    let pack = test_pack();
+    let skill = pack.path().join("skills/rust-core");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: rust-core\ndescription: core\ntriggers: [borrow checker]\n---\n# Core\n",
+    )
+    .unwrap();
+    let dir = pack.path().join("references/core/demo");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("borrow.md"),
+        "the borrow checker rejects this\nE0502 cannot borrow as mutable\n",
+    )
+    .unwrap();
+
+    let output = run(pack.path(), &["ask", "fix a borrow checker error"]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("# Task"), "{stdout}");
+    assert!(stdout.contains("rust-core"), "{stdout}");
+    assert!(
+        stdout.contains("references/core/demo/borrow.md"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("# Instructions"), "{stdout}");
+}
+
+#[test]
+fn symbols_build_and_query_roundtrip() {
+    let pack = test_pack();
+    let dir = pack.path().join("references/web/demo");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("rustdoc.json"),
+        r#"{"index":{"10":{"name":"from_fn","docs":"Create middleware from a function."}},
+            "paths":{"10":{"crate_id":0,"path":["demo","middleware","from_fn"],"kind":"function"}}}"#,
+    )
+    .unwrap();
+
+    let output = run(pack.path(), &["--json", "symbols", "build"]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["items"], 1);
+    assert_eq!(value["rustdoc_files"], 1);
+
+    let output = run(pack.path(), &["symbols", "query", "middleware::from_fn"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("demo::middleware::from_fn"), "{stdout}");
+    assert!(stdout.contains("function"), "{stdout}");
+}
+
+#[test]
+fn mcp_serves_initialize_tools_and_search_over_stdio() {
+    let pack = test_pack();
+    let dir = pack.path().join("references/core/demo");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("doc.md"), "signal drives the ui\n").unwrap();
+
+    let input = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"query\":\"signal\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"route\",\"arguments\":{\"query\":\"rust\"}}}\n"
+    );
+    let output = run_with_stdin(pack.path(), &["mcp"], input);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let responses: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(responses.len(), 4, "{stdout}");
+    assert_eq!(responses[0]["result"]["serverInfo"]["name"], "ruststack");
+    assert_eq!(responses[1]["result"]["tools"].as_array().unwrap().len(), 3);
+    let search: serde_json::Value = serde_json::from_str(
+        responses[2]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(search["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(responses[3]["result"]["isError"], false);
+}
