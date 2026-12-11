@@ -27,25 +27,13 @@ pub const REQUIRED_ADAPTERS: &[&str] = &[
 ];
 
 /// Result of a validation run, serializable for `--json`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct ValidateReport {
     pub schema_version: u32,
     pub sources: usize,
     pub skills: Vec<String>,
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
-}
-
-impl Default for ValidateReport {
-    fn default() -> Self {
-        Self {
-            schema_version: crate::schema::VERSION,
-            sources: 0,
-            skills: Vec::new(),
-            errors: Vec::new(),
-            warnings: Vec::new(),
-        }
-    }
 }
 
 impl ValidateReport {
@@ -57,6 +45,7 @@ impl ValidateReport {
 /// Validate sources, skills, router, adapters and evals.
 pub fn validate(project: &Project) -> Result<ValidateReport> {
     let mut report = ValidateReport {
+        schema_version: crate::schema::VERSION,
         sources: project.sources.sources.len(),
         ..ValidateReport::default()
     };

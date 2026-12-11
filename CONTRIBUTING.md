@@ -60,7 +60,7 @@ is used. To only check that the benchmarks compile, run
 CI enforces a line-coverage floor with
 [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) (see the `coverage`
 job in `.github/workflows/ci.yml`). The threshold is **80% of lines**; the
-measured baseline on 2026-12-11 was 92.01%. Run it locally:
+measured baseline on 2026-12-11 was 91.88%. Run it locally:
 
 ```bash
 rustup component add llvm-tools
