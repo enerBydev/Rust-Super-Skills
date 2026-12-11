@@ -125,6 +125,9 @@ mod tests {
                     files: 1,
                     bytes: 5,
                     crate_version: None,
+                    etag: None,
+                    last_modified: None,
+                    url: None,
                 },
             )]
             .into_iter()

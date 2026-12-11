@@ -415,6 +415,9 @@ mod tests {
                     files: 1,
                     bytes: 5,
                     crate_version: None,
+                    etag: None,
+                    last_modified: None,
+                    url: None,
                 },
             )]
             .into_iter()
@@ -457,6 +460,9 @@ mod tests {
             files: 1,
             bytes: 5,
             crate_version: crate_version.map(str::to_string),
+            etag: None,
+            last_modified: None,
+            url: None,
         };
         let lock = LockFile {
             version: 1,

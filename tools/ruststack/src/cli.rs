@@ -59,6 +59,9 @@ pub enum Command {
         /// longer declared in sources.toml or are disabled.
         #[arg(long)]
         prune: bool,
+        /// Maximum number of sources fetched concurrently.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
     },
 
     /// Generate or verify references/INDEX.md and llms.txt.
