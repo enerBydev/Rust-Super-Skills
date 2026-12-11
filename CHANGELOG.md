@@ -8,8 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- `ruststack notice [--check]`: deterministic third-party `NOTICE.md` from the
-  source registry and lockfile.
+- `ruststack new-skill <name> [--domain <domain>]`: scaffolds a skill, updates
+  the router and adds a golden routing case (rollback on write errors, EOL
+  preserved).
+- Per-domain `references/<domain>/SUMMARY.md` generated and verified by
+  `ruststack index`.
+- Automated submodule-policy test: public CI never needs the private docs repo.
+- Weekly non-blocking online link check workflow.
+- README badges and architecture diagram.
 - `fetch --prune`: removes references trees and lock entries for undeclared or
   disabled sources.
 - `install --with-cli`: ships the running `ruststack` binary inside the pack so
