@@ -35,6 +35,9 @@ gh label create "$attention" --color D93F0B \
 
 # One "id<TAB>message" line per failed source.
 failed="$(jq -r '.outcomes[] | select(.status == "failed") | [.id, (.message // "")] | @tsv' "$report")"
+# Only a real fetch proves a recovery: skipped sources or ones absent from a
+# filtered run must keep their issue open.
+recovered="$(jq -r '.outcomes[] | select(.status == "fetched" or .status == "unchanged") | .id' "$report")"
 
 issue_number() {
   gh issue list --state open --label "$label" --limit 100 \
@@ -44,7 +47,8 @@ issue_number() {
 }
 
 failure_count() {
-  sed -n 's/.*<!-- failures: \([0-9][0-9]*\) -->.*/\1/p' <<<"$1" | head -n 1
+  # The LAST marker wins: a human may append notes after the hidden counter.
+  sed -n 's/.*<!-- failures: \([0-9][0-9]*\) -->.*/\1/p' <<<"$1" | tail -n 1
 }
 
 while IFS=$'\t' read -r id message; do
@@ -74,8 +78,11 @@ source fetches successfully again.
   body="$(gh issue view "$number" --json body --jq .body)"
   count="$(failure_count "$body")"
   count=$(( ${count:-0} + 1 ))
-  updated="${body%<!-- failures: * -->}"
-  gh issue edit "$number" --body "${updated}<!-- failures: $count -->" >/dev/null
+  # Drop every marker (idempotent even if a human wrote after one) and append
+  # exactly one fresh marker.
+  cleaned="$(sed -E 's/<!-- failures: [0-9]+ -->//g' <<<"$body")"
+  gh issue edit "$number" \
+    --body "$(printf '%s\n<!-- failures: %s -->' "$cleaned" "$count")" >/dev/null
   gh issue comment "$number" \
     --body "Still failing (failure $count${run_url:+ of $run_url}):
 
@@ -89,12 +96,13 @@ $message
   fi
 done <<<"$failed"
 
-# Close issues whose source fetched successfully again.
+# Close issues whose source fetched successfully again. Skipped sources (and
+# sources absent from a filtered run) are not a recovery.
 while IFS=$'\t' read -r number title; do
   [[ -n "$number" ]] || continue
   id="${title#chore: source \`}"
   id="${id%\` keeps failing}"
-  if grep -q "^${id}"$'\t' <<<"$failed"; then
+  if ! grep -qx "$id" <<<"$recovered"; then
     continue
   fi
   gh issue comment "$number" \

@@ -127,6 +127,7 @@ mod tests {
                     crate_version: None,
                     etag: None,
                     last_modified: None,
+                    url: None,
                 },
             )]
             .into_iter()

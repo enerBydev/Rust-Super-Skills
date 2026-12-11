@@ -118,6 +118,7 @@ mod tests {
                             crate_version: Some(version.to_string()),
                             etag: None,
                             last_modified: None,
+                            url: None,
                         },
                     )
                 })

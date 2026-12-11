@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Minimal fake `gh` used by tools/ruststack/tests/sync_failures.rs.
+# State lives under $FAKE_GH_STATE: one directory per issue plus a `next`
+# counter. Only the subcommands used by scripts/sync-failure-issues.sh exist.
+set -euo pipefail
+
+state="${FAKE_GH_STATE:?FAKE_GH_STATE is required}"
+issues="$state/issues"
+mkdir -p "$issues"
+
+command="${1:-} ${2:-}"
+shift 2 2>/dev/null || shift $#
+
+field() { cat "$issues/$1/$2" 2>/dev/null || true; }
+
+json_string() { jq -Rn --arg value "$1" '$value'; }
+
+list_json() {
+  local want_state="$1" want_label="$2" dir number
+  for dir in "$issues"/*; do
+    [ -d "$dir" ] || continue
+    number="$(basename "$dir")"
+    [ "$(field "$number" state)" = "$want_state" ] || continue
+    if [ -n "$want_label" ] && ! grep -qx "$want_label" "$dir/labels" 2>/dev/null; then
+      continue
+    fi
+    printf '{"number":%s,"title":%s}\n' "$number" "$(json_string "$(field "$number" title)")"
+  done | jq -s '.'
+}
+
+case "$command" in
+  "label create")
+    ;;
+  "issue list")
+    want_state=open
+    want_label=""
+    jq_expr=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --state) want_state="$2"; shift 2 ;;
+        --label) want_label="$2"; shift 2 ;;
+        --json | --limit) shift 2 ;;
+        --jq) jq_expr="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    json="$(list_json "$want_state" "$want_label")"
+    if [ -n "$jq_expr" ]; then
+      printf '%s' "$json" | jq -r "$jq_expr"
+    else
+      printf '%s\n' "$json"
+    fi
+    ;;
+  "issue view")
+    cat "$issues/$1/body"
+    ;;
+  "issue create")
+    title=""
+    label=""
+    body=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --title) title="$2"; shift 2 ;;
+        --label) label="$2"; shift 2 ;;
+        --body) body="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    next="$(cat "$state/next" 2>/dev/null || echo 1)"
+    echo $((next + 1)) > "$state/next"
+    mkdir -p "$issues/$next"
+    printf '%s' "$title" > "$issues/$next/title"
+    printf '%s' "$body" > "$issues/$next/body"
+    echo open > "$issues/$next/state"
+    : > "$issues/$next/comments"
+    [ -n "$label" ] && printf '%s\n' "$label" > "$issues/$next/labels"
+    echo "https://github.com/example/repo/issues/$next"
+    ;;
+  "issue edit")
+    number="$1"
+    shift
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --body) printf '%s' "$2" > "$issues/$number/body"; shift 2 ;;
+        --add-label) printf '%s\n' "$2" >> "$issues/$number/labels"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    ;;
+  "issue comment")
+    number="$1"
+    shift
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --body) printf '%s\n---\n' "$2" >> "$issues/$number/comments"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    ;;
+  "issue close")
+    echo closed > "$issues/$1/state"
+    ;;
+  *)
+    echo "fake gh: unhandled: $command $*" >&2
+    exit 1
+    ;;
+esac

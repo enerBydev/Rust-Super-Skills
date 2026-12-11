@@ -196,6 +196,7 @@ mod tests {
                             crate_version: crate_version.map(str::to_string),
                             etag: None,
                             last_modified: None,
+                            url: None,
                         },
                     )
                 })

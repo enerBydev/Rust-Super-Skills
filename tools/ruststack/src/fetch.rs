@@ -114,6 +114,8 @@ impl UreqTransport {
         // (bodyless) response. It is a success for a conditional GET.
         if response.status() == 304 {
             return Ok(HttpGet {
+                etag: response.header("ETag").map(str::to_string),
+                last_modified: response.header("Last-Modified").map(str::to_string),
                 not_modified: true,
                 ..HttpGet::default()
             });
@@ -255,6 +257,8 @@ struct FetchedSource {
     /// Validators returned by the server, persisted for conditional GETs.
     etag: Option<String>,
     last_modified: Option<String>,
+    /// Resolved URL the validators belong to.
+    url: Option<String>,
 }
 
 /// Provenance for one source, persisted in `.ruststack/lock.json`.
@@ -266,6 +270,11 @@ pub struct LockEntry {
     pub bytes: u64,
     #[serde(default)]
     pub crate_version: Option<String>,
+    /// Resolved URL the validators below were captured from. Validators are
+    /// only sent back to the same URL (a new `{line}` or edited source must
+    /// not produce a spurious 304).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     /// HTTP `ETag`, sent back as `If-None-Match` on the next fetch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub etag: Option<String>,
@@ -416,6 +425,22 @@ pub fn run(
                             .map(|entry| entry.hash == data.hash)
                             .unwrap_or(false);
                         let (status, message) = if unchanged {
+                            // Content is identical: keep the provenance
+                            // timestamp, but migrate/refresh validators and the
+                            // URL they belong to so the next run can 304.
+                            if let Some(entry) = lock.sources.get_mut(&source.id) {
+                                if data.url.is_some() && entry.url != data.url {
+                                    entry.url = data.url.clone();
+                                }
+                                if data.etag.is_some() && entry.etag != data.etag {
+                                    entry.etag = data.etag.clone();
+                                }
+                                if data.last_modified.is_some()
+                                    && entry.last_modified != data.last_modified
+                                {
+                                    entry.last_modified = data.last_modified.clone();
+                                }
+                            }
                             (
                                 FetchStatus::Unchanged,
                                 data.message
@@ -430,6 +455,7 @@ pub fn run(
                                     files: data.files,
                                     bytes: data.bytes,
                                     crate_version: data.crate_version.clone(),
+                                    url: data.url.clone(),
                                     etag: data.etag.clone(),
                                     last_modified: data.last_modified.clone(),
                                 },
@@ -864,6 +890,7 @@ fn fetch_raw_git(
         message: (oversized > 0).then(|| format!("{oversized} oversized file(s) skipped")),
         etag: None,
         last_modified: None,
+        url: None,
     })
 }
 
@@ -932,33 +959,63 @@ fn fetch_http(
         .join(&source.domain)
         .join(&source.id);
     let destination = dest_root.join(dest_file);
-    let response = if offline {
-        HttpGet {
-            body: fs::read(&destination).with_context(|| {
+    let (bytes, etag, last_modified, message) = if offline {
+        (
+            fs::read(&destination).with_context(|| {
                 format!("offline mode: no cached file at {}", destination.display())
             })?,
-            ..HttpGet::default()
-        }
+            None,
+            None,
+            None,
+        )
     } else {
-        transport.get_conditional(
+        // Validators only describe the URL that produced them: after a
+        // `{line}`/`{version}` change or a sources.toml edit they are stale.
+        let previous = previous.filter(|entry| entry.url.as_deref() == Some(url));
+        let response = transport.get_conditional(
             url,
             previous.and_then(|entry| entry.etag.as_deref()),
             previous.and_then(|entry| entry.last_modified.as_deref()),
-        )?
+        )?;
+        if response.not_modified {
+            let entry =
+                previous.context("304 Not Modified without a previous lock entry for this URL")?;
+            if snapshot_matches(&destination, &entry.hash)? {
+                return Ok(FetchedSource {
+                    files: entry.files,
+                    bytes: entry.bytes,
+                    hash: entry.hash.clone(),
+                    crate_version: entry.crate_version.clone(),
+                    message: Some("not modified (304)".to_string()),
+                    etag: response.etag.or_else(|| entry.etag.clone()),
+                    last_modified: response
+                        .last_modified
+                        .or_else(|| entry.last_modified.clone()),
+                    url: Some(url.to_string()),
+                });
+            }
+            // The lockfile says this snapshot exists, but the file is gone
+            // (or was modified): a 304 must not report success. Ask again
+            // without validators and rebuild it.
+            tracing::warn!(
+                source = %source.id,
+                path = %destination.display(),
+                "304 Not Modified but the local snapshot is missing or corrupt; refetching"
+            );
+            let response = transport.get_conditional(url, None, None)?;
+            if response.not_modified {
+                bail!("server returned 304 for an unconditional GET of {url}");
+            }
+            (
+                response.body,
+                response.etag,
+                response.last_modified,
+                Some("snapshot restored after a 304".to_string()),
+            )
+        } else {
+            (response.body, response.etag, response.last_modified, None)
+        }
     };
-    if response.not_modified {
-        let previous = previous.context("304 Not Modified without a previous lock entry")?;
-        return Ok(FetchedSource {
-            files: 0,
-            bytes: 0,
-            hash: previous.hash.clone(),
-            crate_version: previous.crate_version.clone(),
-            message: Some("not modified (304)".to_string()),
-            etag: previous.etag.clone(),
-            last_modified: previous.last_modified.clone(),
-        });
-    }
-    let bytes = response.body;
     let limit = effective_max_file_bytes(source, project);
     if bytes.len() as u64 > limit {
         bail!(
@@ -977,10 +1034,20 @@ fn fetch_http(
         bytes: bytes.len() as u64,
         hash: sha256(&bytes),
         crate_version: None,
-        message: None,
-        etag: response.etag,
-        last_modified: response.last_modified,
+        message,
+        etag,
+        last_modified,
+        url: Some(url.to_string()),
     })
+}
+
+/// Whether the cached snapshot still matches the hash recorded in the
+/// lockfile. A 304 is only trusted when the bytes it describes are on disk.
+fn snapshot_matches(path: &Path, expected_hash: &str) -> Result<bool> {
+    if !path.is_file() {
+        return Ok(false);
+    }
+    Ok(sha256(&fs::read(path)?) == expected_hash)
 }
 
 /// Expand `{version}` and `{line}` in an HTTP source URL from the crate
@@ -1058,33 +1125,52 @@ fn fetch_crates_api(
         .join(&source.id);
     let destination = dest_root.join("crate.json");
     let url = format!("https://crates.io/api/v1/crates/{krate}");
-    let response = if offline {
-        HttpGet {
-            body: fs::read(&destination).with_context(|| {
+    let (payload, etag, last_modified) = if offline {
+        (
+            fs::read(&destination).with_context(|| {
                 format!("offline mode: no cached file at {}", destination.display())
             })?,
-            ..HttpGet::default()
-        }
+            None,
+            None,
+        )
     } else {
-        transport.get_conditional(
+        let previous = previous.filter(|entry| entry.url.as_deref() == Some(url.as_str()));
+        let response = transport.get_conditional(
             &url,
             previous.and_then(|entry| entry.etag.as_deref()),
             previous.and_then(|entry| entry.last_modified.as_deref()),
-        )?
+        )?;
+        if response.not_modified {
+            let entry =
+                previous.context("304 Not Modified without a previous lock entry for this URL")?;
+            if snapshot_matches(&destination, &entry.hash)? {
+                return Ok(FetchedSource {
+                    files: entry.files,
+                    bytes: entry.bytes,
+                    hash: entry.hash.clone(),
+                    crate_version: entry.crate_version.clone(),
+                    message: Some("not modified (304)".to_string()),
+                    etag: response.etag.or_else(|| entry.etag.clone()),
+                    last_modified: response
+                        .last_modified
+                        .or_else(|| entry.last_modified.clone()),
+                    url: Some(url),
+                });
+            }
+            tracing::warn!(
+                source = %source.id,
+                path = %destination.display(),
+                "304 Not Modified but the local snapshot is missing or corrupt; refetching"
+            );
+            let response = transport.get_conditional(&url, None, None)?;
+            if response.not_modified {
+                bail!("server returned 304 for an unconditional GET of {url}");
+            }
+            (response.body, response.etag, response.last_modified)
+        } else {
+            (response.body, response.etag, response.last_modified)
+        }
     };
-    if response.not_modified {
-        let previous = previous.context("304 Not Modified without a previous lock entry")?;
-        return Ok(FetchedSource {
-            files: 0,
-            bytes: 0,
-            hash: previous.hash.clone(),
-            crate_version: previous.crate_version.clone(),
-            message: Some("not modified (304)".to_string()),
-            etag: previous.etag.clone(),
-            last_modified: previous.last_modified.clone(),
-        });
-    }
-    let payload = response.body;
     let limit = effective_max_file_bytes(source, project);
     if payload.len() as u64 > limit {
         bail!(
@@ -1112,8 +1198,9 @@ fn fetch_crates_api(
         hash: sha256(&bytes),
         crate_version: Some(version),
         message: None,
-        etag: response.etag,
-        last_modified: response.last_modified,
+        etag,
+        last_modified,
+        url: Some(url),
     })
 }
 
@@ -1311,6 +1398,7 @@ mod tests {
                             crate_version: None,
                             etag: None,
                             last_modified: None,
+                            url: None,
                         },
                     )
                 })
@@ -1362,11 +1450,14 @@ mod tests {
 
     /// Transport that records every requested URL and conditional header, so
     /// tests can assert which endpoints were (not) hit and how many body bytes
-    /// were actually downloaded.
+    /// were actually downloaded. `match_*` is what the fake server accepts for
+    /// a 304; `etag`/`last_modified` is what it returns in headers.
     struct RecordingTransport {
         body: Vec<u8>,
         etag: Option<String>,
         last_modified: Option<String>,
+        match_etag: Option<String>,
+        match_last_modified: Option<String>,
         requested: std::sync::Mutex<Vec<String>>,
         validators: std::sync::Mutex<Vec<(Option<String>, Option<String>)>>,
         served_bytes: std::sync::atomic::AtomicU64,
@@ -1382,6 +1473,8 @@ mod tests {
                 body: body.to_vec(),
                 etag: etag.map(str::to_string),
                 last_modified: last_modified.map(str::to_string),
+                match_etag: etag.map(str::to_string),
+                match_last_modified: last_modified.map(str::to_string),
                 requested: std::sync::Mutex::new(Vec::new()),
                 validators: std::sync::Mutex::new(Vec::new()),
                 served_bytes: std::sync::atomic::AtomicU64::new(0),
@@ -1423,13 +1516,15 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((etag.map(str::to_string), last_modified.map(str::to_string)));
-            let matches_etag = etag.is_some() && etag == self.etag.as_deref();
+            let matches_etag = etag.is_some() && etag == self.match_etag.as_deref();
             let matches_last_modified =
-                last_modified.is_some() && last_modified == self.last_modified.as_deref();
+                last_modified.is_some() && last_modified == self.match_last_modified.as_deref();
             if matches_etag || matches_last_modified {
                 // A 304 still is a request, but no body is transferred.
                 self.requested.lock().unwrap().push(url.to_string());
                 return Ok(HttpGet {
+                    etag: self.etag.clone(),
+                    last_modified: self.last_modified.clone(),
                     not_modified: true,
                     ..HttpGet::default()
                 });
@@ -1467,6 +1562,7 @@ mod tests {
                     crate_version: Some(version.to_string()),
                     etag: None,
                     last_modified: None,
+                    url: None,
                 },
             )]
             .into_iter()
@@ -1634,6 +1730,11 @@ mod tests {
         .unwrap();
         assert_eq!(report.unchanged(), 1, "{report:?}");
         assert_eq!(
+            report.outcomes[0].files, 1,
+            "the snapshot stats are reported"
+        );
+        assert_eq!(report.outcomes[0].bytes, b"# Hello\n".len() as u64);
+        assert_eq!(
             transport.served_bytes(),
             served,
             "a 304 must not download the body again"
@@ -1715,6 +1816,195 @@ mod tests {
         assert_eq!(
             lock.sources.get("demo").unwrap().etag.as_deref(),
             Some("\"v2\"")
+        );
+    }
+
+    #[test]
+    fn http_304_with_missing_snapshot_redownloads() {
+        let fixture = project_with_sources(vec![http_source("demo")]);
+        let transport = RecordingTransport::with_validators(b"# Hello\n", Some("\"v1\""), None);
+        let mut first = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut first,
+        )
+        .unwrap();
+        let served = transport.served_bytes();
+        fs::remove_file(fixture.project.references_dir().join("core/demo/x.md")).unwrap();
+
+        let mut second = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut second,
+        )
+        .unwrap();
+        assert_eq!(report.failures(), 0, "{report:?}");
+        assert!(
+            fixture
+                .project
+                .references_dir()
+                .join("core/demo/x.md")
+                .is_file(),
+            "a 304 must not be trusted when the snapshot is gone"
+        );
+        assert_eq!(
+            transport.served_bytes(),
+            served * 2,
+            "the body must be downloaded again"
+        );
+        assert_eq!(
+            report.outcomes[0].message.as_deref(),
+            Some("snapshot restored after a 304")
+        );
+    }
+
+    #[test]
+    fn http_304_with_corrupt_snapshot_redownloads() {
+        let fixture = project_with_sources(vec![http_source("demo")]);
+        let transport = RecordingTransport::with_validators(b"# Hello\n", Some("\"v1\""), None);
+        let mut first = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut first,
+        )
+        .unwrap();
+        let served = transport.served_bytes();
+        fs::write(
+            fixture.project.references_dir().join("core/demo/x.md"),
+            "tampered",
+        )
+        .unwrap();
+
+        let mut second = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut second,
+        )
+        .unwrap();
+        assert_eq!(report.failures(), 0, "{report:?}");
+        assert_eq!(
+            fs::read_to_string(fixture.project.references_dir().join("core/demo/x.md")).unwrap(),
+            "# Hello\n",
+            "a 304 must not keep a snapshot that no longer matches the lock"
+        );
+        assert_eq!(transport.served_bytes(), served * 2);
+    }
+
+    #[test]
+    fn http_304_with_new_dest_redownloads() {
+        let mut fixture = project_with_sources(vec![http_source("demo")]);
+        let transport = RecordingTransport::with_validators(b"# Hello\n", Some("\"v1\""), None);
+        let mut first = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut first,
+        )
+        .unwrap();
+        let served = transport.served_bytes();
+        match &mut fixture.project.sources.sources[0].fetch {
+            FetchSpec::Http { dest, .. } => *dest = "y.md".to_string(),
+            other => panic!("expected http, got {other:?}"),
+        }
+
+        let mut second = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut second,
+        )
+        .unwrap();
+        assert_eq!(report.failures(), 0, "{report:?}");
+        assert!(
+            fixture
+                .project
+                .references_dir()
+                .join("core/demo/y.md")
+                .is_file(),
+            "a 304 for a new dest must fall back to a full GET"
+        );
+        assert_eq!(transport.served_bytes(), served * 2);
+    }
+
+    #[test]
+    fn http_validators_are_scoped_to_the_resolved_url() {
+        let mut fixture = project_with_sources(vec![http_source("demo")]);
+        let transport = RecordingTransport::with_validators(b"body", Some("\"v1\""), None);
+        let mut first = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut first,
+        )
+        .unwrap();
+
+        match &mut fixture.project.sources.sources[0].fetch {
+            FetchSpec::Http { url, .. } => *url = "https://example.com/other.md".to_string(),
+            other => panic!("expected http, got {other:?}"),
+        }
+        let mut second = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &transport,
+            &mut second,
+        )
+        .unwrap();
+        assert_eq!(
+            transport.validators().last().unwrap(),
+            &(None, None),
+            "validators from another URL must not be sent"
+        );
+        assert_eq!(
+            transport.requested(),
+            vec![
+                "https://example.com/x.md".to_string(),
+                "https://example.com/other.md".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn http_304_refreshes_a_rotated_etag() {
+        let fixture = project_with_sources(vec![http_source("demo")]);
+        let first = RecordingTransport::with_validators(b"same", Some("\"v1\""), None);
+        let mut first_metrics = metrics();
+        run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &first,
+            &mut first_metrics,
+        )
+        .unwrap();
+
+        // The server still accepts v1 but advertises v2 on the 304.
+        let mut second = RecordingTransport::with_validators(b"same", Some("\"v1\""), None);
+        second.etag = Some("\"v2\"".to_string());
+        let mut second_metrics = metrics();
+        let report = run(
+            &fixture.project,
+            &FetchOptions::default(),
+            &second,
+            &mut second_metrics,
+        )
+        .unwrap();
+        assert_eq!(report.unchanged(), 1, "{report:?}");
+        let lock = LockFile::load(&fixture.project.lock_path()).unwrap();
+        assert_eq!(
+            lock.sources.get("demo").unwrap().etag.as_deref(),
+            Some("\"v2\""),
+            "the ETag advertised on a 304 replaces the old one"
         );
     }
 
