@@ -1,0 +1,10 @@
+# Keep the Docker build context small: the image copies the pack sources.
+target/
+**/target/
+.git/
+.cache/
+reports/
+inbox/feedback.jsonl
+.ruststack/metrics.jsonl
+docs/internal/
+docs/public/

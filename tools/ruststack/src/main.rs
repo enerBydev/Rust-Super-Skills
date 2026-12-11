@@ -6,7 +6,7 @@ use ruststack::eval;
 use ruststack::feedback;
 use ruststack::fetch::{self, FetchOptions, UreqTransport};
 use ruststack::index;
-use ruststack::install::{self, InstallOptions, Target};
+use ruststack::install::{self, InstallOptions, InstallReport, Target};
 use ruststack::lint;
 use ruststack::mcp;
 use ruststack::metrics::MetricsRecorder;
@@ -146,6 +146,8 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             with_references,
             references_for,
             with_cli,
+            global,
+            link,
             max_bundle_bytes,
         } => {
             let targets = Target::expand(target)?;
@@ -157,17 +159,49 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 with_references: *with_references,
                 with_cli: *with_cli,
                 references_for: references_for.clone(),
+                link: *link,
                 max_bundle_bytes: *max_bundle_bytes,
             };
-            let report = install::install(project, &options)?;
-            metrics.incr("files_written", report.written.len() as u64);
-            metrics.incr("conflicts", report.conflicts.len() as u64);
-            if cli.json {
-                emit_json(&report)?;
+            if *global {
+                let env = install::GlobalEnv::from_env()?;
+                let reports = install::install_global(project, &options, &env)?;
+                metrics.incr(
+                    "files_written",
+                    reports
+                        .iter()
+                        .map(|report| report.written.len() as u64)
+                        .sum(),
+                );
+                metrics.incr(
+                    "conflicts",
+                    reports
+                        .iter()
+                        .map(|report| report.conflicts.len() as u64)
+                        .sum(),
+                );
+                if cli.json {
+                    emit_json(&reports)?;
+                } else {
+                    for report in &reports {
+                        print!("{}", install::render_human(report));
+                    }
+                }
+                Ok(if reports.iter().all(InstallReport::ok) {
+                    0
+                } else {
+                    1
+                })
             } else {
-                print!("{}", install::render_human(&report));
+                let report = install::install(project, &options)?;
+                metrics.incr("files_written", report.written.len() as u64);
+                metrics.incr("conflicts", report.conflicts.len() as u64);
+                if cli.json {
+                    emit_json(&report)?;
+                } else {
+                    print!("{}", install::render_human(&report));
+                }
+                Ok(if report.ok() { 0 } else { 1 })
             }
-            Ok(if report.ok() { 0 } else { 1 })
         }
         Command::Status { fail_on_stale } => {
             let report = status::status(project)?;

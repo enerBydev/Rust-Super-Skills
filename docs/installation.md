@@ -1,0 +1,140 @@
+# Installation
+
+Two things can be installed: the `ruststack` CLI and the knowledge pack (skills
+plus adapters). `ruststack install` materializes the pack; it is idempotent,
+verifiable (`--check`) and refuses to overwrite differences unless `--force` is
+passed.
+
+## From source
+
+```bash
+cargo build --workspace
+cargo run -p ruststack -- install --target all --dest /tmp/agents
+```
+
+## Installer scripts
+
+`install.sh` (Unix) and `install.ps1` (Windows) wrap the whole flow: they build
+the release binary (or reuse `--bin`), optionally verify its SHA-256, and run
+`ruststack install` with the flags you pass.
+
+```bash
+# Unix: build, print the binary hash, install everything into ./agents
+./install.sh --target all --dest ./agents
+
+# Pin the binary hash (from a previous run or a release note)
+./install.sh --bin target/release/ruststack --sha256 <hex> --target claude
+
+# Show the commands without building or writing anything
+./install.sh --dry-run --target opencode --global
+
+# Verify an existing install (exit 1 on drift)
+./install.sh --target all --dest ./agents --check
+```
+
+```powershell
+./install.ps1 -Target all -Dest C:\tmp\agents
+./install.ps1 -Bin target\debug\ruststack.exe -Sha256 <hex> -Check
+./install.ps1 -DryRun
+```
+
+Both scripts accept `--target`, `--dest`, `--global`, `--link`,
+`--with-references`, `--with-cli`, `--max-bundle-bytes`, `--force`, `--check`,
+`--bin`, `--sha256` and `--dry-run` (PowerShell: `-Target`, `-Dest`, ...).
+`RUSTSTACK_BIN` and `RUSTSTACK_SHA256` are the environment equivalents of
+`--bin`/`--sha256`. Nothing is installed globally unless `--global` is passed,
+and the binary is never put on `PATH`; use `--with-cli` to ship it inside the
+pack at `.rust-super-skills/bin/`.
+
+## Project-local layout
+
+| Target | Skill files | Adapter |
+|---|---|---|
+| `opencode` | `.opencode/skills/<skill>/SKILL.md` + portable tree | `AGENTS.md` + `.opencode/command/rust-sync.md` |
+| `claude` | `.claude/skills/<skill>/SKILL.md` + portable tree | `CLAUDE.md` + `.claude/commands/rust-sync.md` |
+| `codex` | portable tree | `AGENTS.md` |
+| `gemini` | portable tree | `GEMINI.md` |
+| `cursor` | portable tree | `.cursor/rules/rust-super-skills.mdc` |
+| `copilot` | portable tree | `.github/copilot-instructions.md` |
+
+Every install also writes the portable tree
+`.rust-super-skills/skills/<skill>/SKILL.md` and
+`.rust-super-skills/manifest.json` (pack version, selected targets, whether
+references/CLI/link mode were used).
+
+## Global install (`--global`)
+
+`--global` installs each target into the config directory its CLI loads from
+every project. It cannot be combined with `--dest`.
+
+| CLI | Global root | Skills | Instructions |
+|---|---|---|---|
+| OpenCode | `$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`) | `skills/` | `AGENTS.md` |
+| Claude Code | `$CLAUDE_CONFIG_DIR` (default `~/.claude`) | `skills/` | `CLAUDE.md` |
+| Codex | `$CODEX_HOME` (default `~/.codex`) | – (user skills are read from `~/.agents/skills`) | `AGENTS.md` |
+| Gemini CLI | `~/.gemini` | – | `GEMINI.md` |
+| Cursor | `~/.cursor` | – | `rules/rust-super-skills.mdc` (user rule files) |
+| Copilot CLI | `$COPILOT_HOME` (default `~/.copilot`) | – | `copilot-instructions.md` |
+
+Honest caveats:
+
+- The `/rust-sync` command stays project-local: it runs `cargo run -p ruststack`
+  against a pack checkout, so it would fail in an unrelated project.
+- **Cursor** User Rules are normally edited in the app; `~/.cursor/rules` is the
+  documented machine-local user rule directory, not the synced account rules.
+- **Gemini CLI** custom commands must be TOML, so even project installs only
+  ship the Markdown command for OpenCode and Claude Code. Its global context
+  file is `~/.gemini/GEMINI.md`.
+- **Codex** reads user skills from `~/.agents/skills`, not `~/.codex/skills`; the
+  global install ships `AGENTS.md` plus the portable tree under `~/.codex`.
+- **Copilot** has no skills directory; only instruction files are installed.
+- Each global root gets its own `.rust-super-skills/` tree (portable skills,
+  manifest, optional CLI and references), and adapter references are rewritten
+  to absolute paths under that root so they resolve outside a project checkout.
+  `--with-references` and `--with-cli` therefore duplicate the snapshot/binary
+  into every selected root.
+
+```bash
+ruststack install --target all --global
+ruststack install --target all --global --check   # exit 0 when every root matches
+```
+
+## Link mode (`--link`, Unix only)
+
+Instead of copying, `--link` creates symlinks from the destination to the
+canonical source files in the pack (stable absolute targets). The default
+remains copies.
+
+```bash
+ruststack install --target all --dest /tmp/agents --link --force
+ruststack install --target all --dest /tmp/agents --link --check
+```
+
+`--check` distinguishes valid links (`ok`), broken links (`[conflict] ... (broken
+link)`), links to another target (`link target differs`) and regular files
+(`not a symlink`). The manifest records `"link": true`, so checking with the
+wrong flag produces a hint. A broken link is healed by re-running without
+`--force`; replacing a drifted file or a link to another target still needs it.
+Windows is rejected up front: symlinks there need developer mode, so use the
+default copy mode.
+
+## Docker
+
+```bash
+docker build -t rust-super-skills .
+docker run --rm rust-super-skills validate
+docker run --rm -v "$PWD:/work" rust-super-skills install --target all --dest /work
+```
+
+The image bakes `ruststack` and the pack into `/opt/rust-super-skills`; the
+`dev` stage (used by `.devcontainer/devcontainer.json`) adds the Rust toolchain,
+rustfmt and clippy.
+
+## Verification recipe
+
+```bash
+ruststack install --target all --dest /tmp/agents --force
+ruststack install --target all --dest /tmp/agents --check   # exit 0
+printf 'drift' >> /tmp/agents/AGENTS.md
+ruststack install --target all --dest /tmp/agents --check   # exit 1, [conflict] AGENTS.md
+```

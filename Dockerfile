@@ -1,0 +1,43 @@
+# syntax=docker/dockerfile:1
+# Rust-Super-Skills image: the `ruststack` CLI plus the knowledge pack.
+#
+#   docker build -t rust-super-skills .
+#   docker run --rm rust-super-skills validate
+#   docker run --rm -v "$PWD:/work" rust-super-skills install --target all --dest /work
+#
+# The `dev` stage is the devcontainer target (see .devcontainer/devcontainer.json).
+
+FROM rust:1.88-bookworm AS build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY tools/ruststack/Cargo.toml tools/ruststack/Cargo.toml
+# Compile dependencies behind a dummy crate first, then the real sources, so
+# source edits only rebuild the `ruststack` crate.
+RUN mkdir -p tools/ruststack/src tools/ruststack/benches \
+ && printf 'fn main() {}\n' > tools/ruststack/src/main.rs \
+ && printf '\n' > tools/ruststack/src/lib.rs \
+ && printf 'fn main() {}\n' > tools/ruststack/benches/core.rs \
+ && cargo build --release -p ruststack \
+ && rm -rf tools/ruststack/src
+COPY tools/ruststack/src tools/ruststack/src
+COPY tools/ruststack/benches tools/ruststack/benches
+RUN cargo build --release -p ruststack
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/target/release/ruststack /usr/local/bin/ruststack
+COPY . /opt/rust-super-skills
+WORKDIR /opt/rust-super-skills
+ENTRYPOINT ["ruststack"]
+CMD ["--help"]
+
+FROM rust:1.88-bookworm AS dev
+RUN rustup component add rustfmt clippy \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/target/release/ruststack /usr/local/bin/ruststack
+WORKDIR /workspace
+CMD ["bash"]

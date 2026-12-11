@@ -54,6 +54,24 @@ cargo run -p ruststack -- lint
 cargo run -p ruststack -- scan --strict
 ```
 
+### Instaladores
+
+`install.sh` (Unix) e `install.ps1` (Windows) construyen el binario, verifican
+su SHA-256 de forma opcional y ejecutan `ruststack install`:
+
+```bash
+./install.sh --target all --dest ./agents          # copia
+./install.sh --target all --global                 # configuración global por CLI
+./install.sh --target all --dest ./agents --link   # symlinks (solo Unix)
+./install.sh --dry-run                            # solo muestra los comandos
+```
+
+`ruststack install --global` escribe en la configuración global de cada CLI
+(OpenCode, Claude Code, Codex, Gemini, Cursor, Copilot) y `install --check` la
+verifica. La tabla completa, los matices por CLI y la imagen Docker están en
+[`docs/installation.md`](docs/installation.md); la vía de publicación del
+binario (bloqueada) está en [`docs/distribution.md`](docs/distribution.md).
+
 ## Recuperación y contexto
 
 Pipeline de recuperación determinista y offline sobre `references/`:
