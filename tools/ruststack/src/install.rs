@@ -135,6 +135,8 @@ pub struct InstallReport {
     pub unchanged: Vec<String>,
     pub missing: Vec<String>,
     pub conflicts: Vec<String>,
+    /// Targets that were requested but have no verified location.
+    pub skipped: Vec<String>,
     /// Extra guidance for conflicts the user can resolve by changing flags.
     pub hints: Vec<String>,
     /// Bytes of the references snapshot included in the bundle
@@ -221,7 +223,7 @@ impl InstallReport {
         let hint = match installed("link") {
             Some(true) if !link => Some("installed with --link: re-run with --link"),
             Some(false) | None if link => Some("installed without --link: re-run without --link"),
-            _ => None
+            _ => None,
         };
         if let Some(hint) = hint {
             self.hints.push(format!("{MANIFEST_PATH}: {hint}"));
@@ -294,7 +296,9 @@ pub fn global_root(target: Target, env: &GlobalEnv) -> Option<PathBuf> {
             .clone()
             .unwrap_or_else(|| env.home.join(".codex")),
         Target::Gemini => env.home.join(".gemini"),
-        Target::Cursor => env.home.join(".cursor"),
+        // Cursor's User Rules live in the app/account settings; the staff has
+        // stated that global `.mdc` files under ~/.cursor/rules are not loaded.
+        Target::Cursor => return None,
         Target::Copilot => env
             .copilot_home
             .clone()
@@ -324,8 +328,18 @@ pub fn install_global(
     }
     let mut reports = Vec::new();
     for target in &options.targets {
-        let root = global_root(*target, env)
-            .with_context(|| format!("no global location for target `{}`", target.label()))?;
+        let Some(root) = global_root(*target, env) else {
+            reports.push(InstallReport {
+                dest: target.label().to_string(),
+                check: options.check,
+                skipped: vec![format!(
+                    "{}: no verified global instructions path; use the project-local install",
+                    target.label()
+                )],
+                ..InstallReport::default()
+            });
+            continue;
+        };
         let mut single = options.clone();
         single.targets = vec![*target];
         reports.push(install_at(project, &single, &root, Layout::Global)?);
@@ -443,6 +457,21 @@ fn install_at(
             create_symlink(target, &path)?;
             report.written.push(display);
             continue;
+        }
+        let existing_is_link = fs::symlink_metadata(&path)
+            .map(|meta| meta.file_type().is_symlink())
+            .unwrap_or(false);
+        if existing_is_link {
+            if options.check {
+                report.conflicts.push(format!("{display} (symlink)"));
+                continue;
+            }
+            let existing = fs::read(&path).ok();
+            if existing.as_deref() != Some(planned.bytes.as_slice()) && !options.force {
+                report.conflicts.push(display);
+                continue;
+            }
+            fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
         }
         let existing = match fs::read(&path) {
             Ok(existing) => Some(existing),
@@ -1055,6 +1084,9 @@ pub fn render_human(report: &InstallReport) -> String {
     for hint in &report.hints {
         out.push_str(&format!("  [hint]     {hint}\n"));
     }
+    for skipped in &report.skipped {
+        out.push_str(&format!("  [skipped]  {skipped}\n"));
+    }
     for missing in &report.missing {
         out.push_str(&format!("  [missing]  {missing}\n"));
     }
@@ -1581,10 +1613,8 @@ mod tests {
             global_root(Target::Gemini, &env).unwrap(),
             home.join(".gemini")
         );
-        assert_eq!(
-            global_root(Target::Cursor, &env).unwrap(),
-            home.join(".cursor")
-        );
+        // Cursor has no verified global instructions path.
+        assert_eq!(global_root(Target::Cursor, &env), None);
         assert_eq!(
             global_root(Target::Copilot, &env).unwrap(),
             home.join(".copilot")
@@ -1630,6 +1660,20 @@ mod tests {
         let reports = install_global(&fixture.project, &opts, &env).unwrap();
         assert_eq!(reports.len(), 11);
         assert!(reports.iter().all(InstallReport::ok));
+        // Cursor is requested by `all` but has no verified global path.
+        let cursor = reports
+            .iter()
+            .find(|report| report.dest == "cursor")
+            .unwrap();
+        assert_eq!(cursor.skipped.len(), 1);
+        assert!(cursor.skipped[0].contains("no verified global"));
+        assert_eq!(
+            reports
+                .iter()
+                .filter(|report| report.skipped.is_empty())
+                .count(),
+            5
+        );
 
         for file in [
             ".config/opencode/AGENTS.md",
@@ -1638,7 +1682,6 @@ mod tests {
             ".claude/skills/rust-core/SKILL.md",
             ".codex/AGENTS.md",
             ".gemini/GEMINI.md",
-            ".cursor/rules/rust-super-skills.mdc",
             ".copilot/copilot-instructions.md",
             ".claude/.rust-super-skills/manifest.json",
             ".codex/.rust-super-skills/manifest.json",
@@ -1927,6 +1970,73 @@ mod tests {
             &fixture.project,
             &InstallOptions {
                 check: true,
+                ..opts
+            },
+        )
+        .unwrap();
+        assert!(check.ok(), "{:?}", check.conflicts);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_install_replaces_symlinks() {
+        let fixture = project_with_sources(Vec::new());
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Claude], false, false);
+        opts.dest = dest.path().to_path_buf();
+        opts.link = true;
+        install(&fixture.project, &opts).unwrap();
+        let path = dest.path().join("CLAUDE.md");
+        assert!(
+            fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+
+        // Copy-mode --check rejects the link instead of following it.
+        let check = install(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                link: false,
+                ..opts.clone()
+            },
+        )
+        .unwrap();
+        assert!(!check.ok());
+        assert!(
+            check
+                .conflicts
+                .iter()
+                .any(|item| item.contains("(symlink)")),
+            "{:?}",
+            check.conflicts
+        );
+
+        // A forced copy install turns the links back into regular files.
+        let copied = install(
+            &fixture.project,
+            &InstallOptions {
+                link: false,
+                force: true,
+                ..opts.clone()
+            },
+        )
+        .unwrap();
+        assert!(copied.ok(), "{:?}", copied.conflicts);
+        assert!(
+            !fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+
+        let check = install(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                link: false,
                 ..opts
             },
         )

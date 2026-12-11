@@ -73,15 +73,18 @@ every project. It cannot be combined with `--dest`.
 | Claude Code | `$CLAUDE_CONFIG_DIR` (default `~/.claude`) | `skills/` | `CLAUDE.md` |
 | Codex | `$CODEX_HOME` (default `~/.codex`) | – (user skills are read from `~/.agents/skills`) | `AGENTS.md` |
 | Gemini CLI | `~/.gemini` | – | `GEMINI.md` |
-| Cursor | `~/.cursor` | – | `rules/rust-super-skills.mdc` (user rule files) |
 | Copilot CLI | `$COPILOT_HOME` (default `~/.copilot`) | – | `copilot-instructions.md` |
+| Cursor | not supported | – | – |
 
 Honest caveats:
 
+- **Cursor** is skipped by `--global` (reported as `[skipped]`): its User Rules
+  are edited in the app/account, and global `.mdc` files under `~/.cursor/rules`
+  are not loaded. The adapters added for Zed, Windsurf, Continue, Aider and Amp
+  are skipped too: their global instruction paths are not verified. Use the
+  project-local install for all of them.
 - The `/rust-sync` command stays project-local: it runs `cargo run -p ruststack`
   against a pack checkout, so it would fail in an unrelated project.
-- **Cursor** User Rules are normally edited in the app; `~/.cursor/rules` is the
-  documented machine-local user rule directory, not the synced account rules.
 - **Gemini CLI** custom commands must be TOML, so even project installs only
   ship the Markdown command for OpenCode and Claude Code. Its global context
   file is `~/.gemini/GEMINI.md`.
@@ -126,9 +129,13 @@ docker run --rm rust-super-skills validate
 docker run --rm -v "$PWD:/work" rust-super-skills install --target all --dest /work
 ```
 
-The image bakes `ruststack` and the pack into `/opt/rust-super-skills`; the
-`dev` stage (used by `.devcontainer/devcontainer.json`) adds the Rust toolchain,
-rustfmt and clippy.
+The image bakes `ruststack` and the pack into `/opt/rust-super-skills`. The
+default (last) stage is `runtime`; the `dev` stage used by
+`.devcontainer/devcontainer.json` adds the Rust toolchain, rustfmt and clippy:
+
+```bash
+docker build --target dev -t rust-super-skills:dev .
+```
 
 ## Verification recipe
 

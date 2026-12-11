@@ -42,7 +42,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-Set-Location (Split-Path -Parent $MyInvocation.MyCommand.Path)
+Set-Location $PSScriptRoot
 
 if (-not $Bin) {
     $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }

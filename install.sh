@@ -109,6 +109,7 @@ if [ "$dry_run" = 0 ]; then
     fi
     actual_sha="$(sha256_of "$bin")"
     if [ -n "$expected_sha" ]; then
+        expected_sha="$(printf '%s' "$expected_sha" | tr 'A-F' 'a-f')"
         if [ "$actual_sha" != "$expected_sha" ]; then
             echo "install.sh: SHA-256 mismatch for $bin" >&2
             echo "  expected: $expected_sha" >&2

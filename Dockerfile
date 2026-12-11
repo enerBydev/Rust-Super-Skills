@@ -1,11 +1,12 @@
 # syntax=docker/dockerfile:1
 # Rust-Super-Skills image: the `ruststack` CLI plus the knowledge pack.
 #
-#   docker build -t rust-super-skills .
+#   docker build -t rust-super-skills .              # runtime (last stage)
 #   docker run --rm rust-super-skills validate
 #   docker run --rm -v "$PWD:/work" rust-super-skills install --target all --dest /work
 #
-# The `dev` stage is the devcontainer target (see .devcontainer/devcontainer.json).
+# The `dev` stage is the devcontainer target (see .devcontainer/devcontainer.json):
+#   docker build --target dev -t rust-super-skills:dev .
 
 FROM rust:1.88-bookworm AS build
 WORKDIR /src
@@ -23,6 +24,16 @@ COPY tools/ruststack/src tools/ruststack/src
 COPY tools/ruststack/benches tools/ruststack/benches
 RUN cargo build --release -p ruststack
 
+FROM rust:1.88-bookworm AS dev
+RUN rustup component add rustfmt clippy \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/target/release/ruststack /usr/local/bin/ruststack
+WORKDIR /workspace
+CMD ["bash"]
+
+# Keep this stage last: `docker build .` must produce the runnable CLI image.
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git \
@@ -32,12 +43,3 @@ COPY . /opt/rust-super-skills
 WORKDIR /opt/rust-super-skills
 ENTRYPOINT ["ruststack"]
 CMD ["--help"]
-
-FROM rust:1.88-bookworm AS dev
-RUN rustup component add rustfmt clippy \
- && apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git \
- && rm -rf /var/lib/apt/lists/*
-COPY --from=build /src/target/release/ruststack /usr/local/bin/ruststack
-WORKDIR /workspace
-CMD ["bash"]

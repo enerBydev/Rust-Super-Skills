@@ -67,8 +67,10 @@ su SHA-256 de forma opcional y ejecutan `ruststack install`:
 ```
 
 `ruststack install --global` escribe en la configuración global de cada CLI
-(OpenCode, Claude Code, Codex, Gemini, Cursor, Copilot) y `install --check` la
-verifica. La tabla completa, los matices por CLI y la imagen Docker están en
+(OpenCode, Claude Code, Codex, Gemini y Copilot; Cursor, Zed, Windsurf,
+Continue, Aider y Amp se omiten porque no tienen ruta global verificada) y
+`install --check` la verifica. La tabla completa, los matices por CLI y la
+imagen Docker están en
 [`docs/installation.md`](docs/installation.md); la vía de publicación del
 binario (bloqueada) está en [`docs/distribution.md`](docs/distribution.md).
 
