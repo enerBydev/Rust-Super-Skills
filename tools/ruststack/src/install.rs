@@ -23,6 +23,11 @@ pub enum Target {
     Gemini,
     Cursor,
     Copilot,
+    Zed,
+    Windsurf,
+    Continue,
+    Aider,
+    Amp,
     All,
 }
 
@@ -35,14 +40,20 @@ impl Target {
             "gemini" | "gemini-cli" => Self::Gemini,
             "cursor" => Self::Cursor,
             "copilot" => Self::Copilot,
+            "zed" => Self::Zed,
+            "windsurf" => Self::Windsurf,
+            "continue" => Self::Continue,
+            "aider" => Self::Aider,
+            "amp" => Self::Amp,
             "all" => Self::All,
             other => bail!(
-                "unknown target `{other}` (use: all, opencode, claude, codex, gemini, cursor, copilot)"
+                "unknown target `{other}` (use: all, opencode, claude, codex, gemini, cursor, \
+                 copilot, zed, windsurf, continue, aider, amp)"
             ),
         })
     }
 
-    pub fn all() -> [Target; 6] {
+    pub fn all() -> [Target; 11] {
         [
             Self::Opencode,
             Self::Claude,
@@ -50,6 +61,11 @@ impl Target {
             Self::Gemini,
             Self::Cursor,
             Self::Copilot,
+            Self::Zed,
+            Self::Windsurf,
+            Self::Continue,
+            Self::Aider,
+            Self::Amp,
         ]
     }
 
@@ -62,6 +78,11 @@ impl Target {
             Self::Gemini => "gemini",
             Self::Cursor => "cursor",
             Self::Copilot => "copilot",
+            Self::Zed => "zed",
+            Self::Windsurf => "windsurf",
+            Self::Continue => "continue",
+            Self::Aider => "aider",
+            Self::Amp => "amp",
             Self::All => "all",
         }
     }
@@ -427,6 +448,27 @@ fn adapter_files(project: &Project, target: Target) -> Vec<(PathBuf, PathBuf)> {
             PathBuf::from(".github/copilot-instructions.md"),
             project.path("adapters/copilot/copilot-instructions.md"),
         )],
+        Target::Zed => vec![(
+            PathBuf::from(".rules"),
+            project.path("adapters/zed/rules.md"),
+        )],
+        Target::Windsurf => vec![(
+            PathBuf::from(".windsurf/rules/rust-super-skills.md"),
+            project.path("adapters/windsurf/rust-super-skills.md"),
+        )],
+        Target::Continue => vec![(
+            PathBuf::from(".continue/rules/rust-super-skills.md"),
+            project.path("adapters/continue/rust-super-skills.md"),
+        )],
+        Target::Aider => vec![(
+            PathBuf::from("CONVENTIONS.md"),
+            project.path("adapters/aider/CONVENTIONS.md"),
+        )],
+        // Amp reads the same AGENTS.md as Codex/OpenCode.
+        Target::Amp => vec![(
+            PathBuf::from("AGENTS.md"),
+            project.path("adapters/AGENTS.md"),
+        )],
         Target::All => Vec::new(),
     }
 }
@@ -507,7 +549,7 @@ mod tests {
     #[test]
     fn expands_all_and_deduplicates() {
         let targets = Target::expand(&["all".to_string(), "claude".to_string()]).unwrap();
-        assert_eq!(targets.len(), 6);
+        assert_eq!(targets.len(), 11);
         let targets = Target::expand(&["opencode,codex".to_string()]).unwrap_err();
         // Comma splitting belongs to clap; the API rejects the composite string.
         assert!(targets.to_string().contains("unknown target"));
@@ -569,6 +611,10 @@ mod tests {
             ".github/copilot-instructions.md",
             ".opencode/command/rust-sync.md",
             ".claude/commands/rust-sync.md",
+            ".rules",
+            ".windsurf/rules/rust-super-skills.md",
+            ".continue/rules/rust-super-skills.md",
+            "CONVENTIONS.md",
             ".rust-super-skills/skills/rust-core/SKILL.md",
         ] {
             assert!(dest.path().join(file).is_file(), "missing {file}");

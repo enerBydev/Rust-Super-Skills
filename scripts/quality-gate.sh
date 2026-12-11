@@ -12,6 +12,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 echo "== test =="
 cargo test --workspace
 
+echo "== probe harness =="
+scripts/probe-agents.sh --self-test
+
 echo "== validate =="
 cargo run -q -p ruststack -- validate
 

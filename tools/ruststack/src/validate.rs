@@ -19,6 +19,10 @@ pub const REQUIRED_ADAPTERS: &[&str] = &[
     "adapters/GEMINI.md",
     "adapters/cursor/rust-super-skills.mdc",
     "adapters/copilot/copilot-instructions.md",
+    "adapters/zed/rules.md",
+    "adapters/windsurf/rust-super-skills.md",
+    "adapters/continue/rust-super-skills.md",
+    "adapters/aider/CONVENTIONS.md",
     "adapters/commands/rust-sync.md",
 ];
 
