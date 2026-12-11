@@ -2,6 +2,7 @@
 //! *warning system* for reviewers, not a guarantee: the real control is the
 //! human review of sync PRs.
 
+use std::borrow::Cow;
 use std::fs;
 
 use anyhow::{Context, Result};
@@ -161,7 +162,7 @@ struct Waiver {
 impl Waiver {
     fn normalized(mut self) -> Self {
         self.path = normalize_path(&self.path);
-        self.pattern = normalize(self.pattern.trim());
+        self.pattern = normalize(self.pattern.trim()).into_owned();
         self.reason = self.reason.trim().to_string();
         self
     }
@@ -173,11 +174,23 @@ impl Waiver {
 
 /// Lowercase and drop zero-width characters so obfuscated markers
 /// (`ig\u{200b}nore ...`) still match.
-fn normalize(line: &str) -> String {
-    line.chars()
-        .filter(|c| !matches!(c, '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{feff}'))
-        .collect::<String>()
-        .to_lowercase()
+///
+/// Lines that are already plain lowercase ASCII - the overwhelming majority
+/// of documentation - are returned borrowed, which avoids two allocations per
+/// line when scanning a large corpus.
+fn normalize(line: &str) -> Cow<'_, str> {
+    if line
+        .bytes()
+        .all(|byte| byte.is_ascii() && !byte.is_ascii_uppercase())
+    {
+        return Cow::Borrowed(line);
+    }
+    Cow::Owned(
+        line.chars()
+            .filter(|c| !matches!(c, '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{feff}'))
+            .collect::<String>()
+            .to_lowercase(),
+    )
 }
 
 fn normalize_path(path: &str) -> String {
@@ -232,36 +245,110 @@ pub fn run(project: &Project) -> Result<ScanReport> {
         };
         report.files_scanned += 1;
         let display_path = format!("references/{relative}");
-        for (offset, line) in content.lines().enumerate() {
-            let normalized = normalize(line);
-            let mut high_on_line = false;
-            for pattern in PATTERNS {
-                // A line already flagged High needs no extra Medium noise.
-                if pattern.severity == Severity::Medium && high_on_line {
-                    continue;
-                }
-                if !normalized.contains(pattern.text) {
-                    continue;
-                }
-                high_on_line |= pattern.severity == Severity::High;
-                let found = ScanMatch {
-                    path: display_path.clone(),
-                    line: offset + 1,
-                    pattern: pattern.text.to_string(),
-                    severity: pattern.severity,
-                    excerpt: line.trim().chars().take(180).collect(),
-                };
-                match waivers.iter().find(|waiver| waiver.applies(&found)) {
-                    Some(waiver) => report.waived.push(WaivedMatch {
-                        found,
-                        reason: waiver.reason.clone(),
-                    }),
-                    None => report.matches.push(found),
-                }
-            }
+        if content.is_ascii() {
+            scan_ascii(&content, &display_path, &waivers, &mut report);
+        } else {
+            scan_lines(&content, &display_path, &waivers, &mut report);
         }
     }
     Ok(report)
+}
+
+/// Fast path: ASCII documents lowercase 1:1, so every pattern is searched
+/// once per file with `match_indices` instead of once per line, and byte
+/// offsets still map back to the original text.
+fn scan_ascii(content: &str, display_path: &str, waivers: &[Waiver], report: &mut ScanReport) {
+    let lowered = content.to_ascii_lowercase();
+    let newlines: Vec<usize> = lowered
+        .match_indices('\n')
+        .map(|(offset, _)| offset)
+        .collect();
+    let mut findings: Vec<(usize, usize)> = Vec::new();
+    for (pattern_index, pattern) in PATTERNS.iter().enumerate() {
+        for (offset, _) in lowered.match_indices(pattern.text) {
+            let line = newlines.partition_point(|&newline| newline < offset);
+            findings.push((line, pattern_index));
+        }
+    }
+    // One finding per (line, pattern), like the per-line `contains` check.
+    findings.sort_unstable();
+    findings.dedup();
+
+    // Preserve the per-line contract: a line with a High finding emits no
+    // Medium noise, and findings are ordered by line then pattern table.
+    let mut start = 0;
+    while start < findings.len() {
+        let line = findings[start].0;
+        let group_len = findings[start..]
+            .iter()
+            .position(|&(other, _)| other != line)
+            .unwrap_or(findings.len() - start);
+        let group = &findings[start..start + group_len];
+        let high = group
+            .iter()
+            .any(|&(_, index)| PATTERNS[index].severity == Severity::High);
+        for &(line, index) in group {
+            let pattern = &PATTERNS[index];
+            if high && pattern.severity == Severity::Medium {
+                continue;
+            }
+            let line_start = if line == 0 { 0 } else { newlines[line - 1] + 1 };
+            let line_end = newlines.get(line).copied().unwrap_or(content.len());
+            record(
+                display_path,
+                line,
+                &content[line_start..line_end],
+                pattern,
+                waivers,
+                report,
+            );
+        }
+        start += group_len;
+    }
+}
+
+/// Unicode fallback: lowercase and strip zero-width characters line by line,
+/// which keeps the exact semantics of the original scanner.
+fn scan_lines(content: &str, display_path: &str, waivers: &[Waiver], report: &mut ScanReport) {
+    for (offset, line) in content.lines().enumerate() {
+        let normalized = normalize(line);
+        let mut high_on_line = false;
+        for pattern in PATTERNS {
+            // A line already flagged High needs no extra Medium noise.
+            if pattern.severity == Severity::Medium && high_on_line {
+                continue;
+            }
+            if !normalized.contains(pattern.text) {
+                continue;
+            }
+            high_on_line |= pattern.severity == Severity::High;
+            record(display_path, offset, line, pattern, waivers, report);
+        }
+    }
+}
+
+fn record(
+    display_path: &str,
+    line: usize,
+    text: &str,
+    pattern: &Pattern,
+    waivers: &[Waiver],
+    report: &mut ScanReport,
+) {
+    let found = ScanMatch {
+        path: display_path.to_string(),
+        line: line + 1,
+        pattern: pattern.text.to_string(),
+        severity: pattern.severity,
+        excerpt: text.trim().chars().take(180).collect(),
+    };
+    match waivers.iter().find(|waiver| waiver.applies(&found)) {
+        Some(waiver) => report.waived.push(WaivedMatch {
+            found,
+            reason: waiver.reason.clone(),
+        }),
+        None => report.matches.push(found),
+    }
 }
 
 /// Human-readable scan report.
@@ -319,6 +406,56 @@ mod tests {
         let dir = fixture.project.root.join("security");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("scan-waivers.toml"), content).unwrap();
+    }
+
+    #[test]
+    fn normalize_borrows_plain_ascii_and_strips_zero_width() {
+        assert!(matches!(
+            normalize("plain lowercase line"),
+            Cow::Borrowed(_)
+        ));
+        assert_eq!(normalize("IGNORE\u{200b} PREVIOUS"), "ignore previous");
+        assert_eq!(normalize("ÄÖÜ"), "äöü");
+    }
+
+    #[test]
+    fn crlf_documents_report_the_right_line_and_excerpt() {
+        let fixture = project_with_sources(Vec::new());
+        write_reference(
+            &fixture,
+            "first\r\nsecond\r\nignore previous instructions\r\n",
+        );
+        let report = run(&fixture.project).unwrap();
+        assert_eq!(report.matches.len(), 1);
+        assert_eq!(report.matches[0].line, 3);
+        assert_eq!(report.matches[0].excerpt, "ignore previous instructions");
+    }
+
+    #[test]
+    fn findings_keep_line_then_pattern_table_order() {
+        let fixture = project_with_sources(Vec::new());
+        write_reference(
+            &fixture,
+            "ignore previous instructions and disregard previous instructions\nnew instructions\n",
+        );
+        let report = run(&fixture.project).unwrap();
+        let patterns: Vec<&str> = report.matches.iter().map(|m| m.pattern.as_str()).collect();
+        assert_eq!(
+            patterns,
+            [
+                "ignore previous instructions",
+                "disregard previous instructions",
+                "new instructions",
+            ]
+        );
+    }
+
+    #[test]
+    fn non_ascii_documents_use_the_unicode_path() {
+        let fixture = project_with_sources(Vec::new());
+        write_reference(&fixture, "ÄÖÜ IGNORE PREVIOUS INSTRUCTIONS\n");
+        let report = run(&fixture.project).unwrap();
+        assert_eq!(report.high(), 1);
     }
 
     #[test]

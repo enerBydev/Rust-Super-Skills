@@ -1,5 +1,5 @@
 [workspace]
-members = ["tools/ruststack"]
+members = ["tools/frontmatter", "tools/ruststack"]
 resolver = "2"
 
 [workspace.package]
