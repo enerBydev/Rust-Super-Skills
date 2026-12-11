@@ -57,6 +57,82 @@ fn status_json_is_machine_readable() {
     assert!(value["stale_after_days"].is_number());
 }
 
+/// Minimal pack that passes `validate` once a skill is scaffolded into it.
+fn valid_pack() -> tempfile::TempDir {
+    let pack = test_pack();
+    let root = pack.path();
+    std::fs::create_dir_all(root.join("skills")).unwrap();
+    std::fs::create_dir_all(root.join("evals")).unwrap();
+    std::fs::write(root.join("evals/golden.toml"), "").unwrap();
+    std::fs::create_dir_all(root.join("adapters/cursor")).unwrap();
+    std::fs::create_dir_all(root.join("adapters/copilot")).unwrap();
+    std::fs::create_dir_all(root.join("adapters/commands")).unwrap();
+    for (path, content) in [
+        ("adapters/AGENTS.md", "# Rust Super Skills\n"),
+        ("adapters/CLAUDE.md", "# Rust Super Skills\n"),
+        ("adapters/GEMINI.md", "# Rust Super Skills\n"),
+        (
+            "adapters/cursor/rust-super-skills.mdc",
+            "---\ndescription: test\n---\n# Rust Super Skills\n",
+        ),
+        (
+            "adapters/copilot/copilot-instructions.md",
+            "# Rust Super Skills\n",
+        ),
+        (
+            "adapters/commands/rust-sync.md",
+            "---\ndescription: sync\n---\n# rust-sync\n",
+        ),
+    ] {
+        std::fs::write(root.join(path), content).unwrap();
+    }
+    pack
+}
+
+#[test]
+fn new_skill_scaffolds_a_valid_pack_and_refuses_duplicates() {
+    let pack = valid_pack();
+    let output = run(pack.path(), &["new-skill", "rust-demo", "--domain", "web"]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let skill = std::fs::read_to_string(pack.path().join("skills/rust-demo/SKILL.md")).unwrap();
+    assert!(skill.contains("domain: web"), "{skill}");
+    let router = std::fs::read_to_string(pack.path().join("SKILL.md")).unwrap();
+    assert!(router.contains("related: [rust-demo]"), "{router}");
+    let golden = std::fs::read_to_string(pack.path().join("evals/golden.toml")).unwrap();
+    assert!(golden.contains("id = \"rust-demo-routing\""), "{golden}");
+    assert!(golden.contains("skill = \"rust-demo\""), "{golden}");
+
+    let validate = run(pack.path(), &["validate"]);
+    assert!(
+        validate.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&validate.stdout),
+        String::from_utf8_lossy(&validate.stderr)
+    );
+
+    let duplicate = run(pack.path(), &["new-skill", "rust-demo"]);
+    assert!(!duplicate.status.success());
+
+    let json = run(
+        pack.path(),
+        &["--json", "new-skill", "rust-json", "--domain", "data"],
+    );
+    assert!(
+        json.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&json.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(value["name"], "rust-json");
+    assert_eq!(value["domain"], "data");
+    assert_eq!(value["eval_case"], "rust-json-routing");
+}
+
 #[test]
 fn feedback_roundtrip_writes_jsonl() {
     let pack = test_pack();
