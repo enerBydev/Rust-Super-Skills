@@ -106,12 +106,15 @@ fn workflows_never_reference_the_internal_docs_submodule() {
 }
 
 #[test]
-fn workflows_never_checkout_submodules_recursively() {
+fn workflows_never_checkout_submodules() {
     for (file, contents) in workflow_files() {
         for (index, line) in contents.lines().enumerate() {
-            let Some((_, value)) = line.split_once("submodules:") else {
+            let Some((key, value)) = line.split_once(':') else {
                 continue;
             };
+            if key.trim() != "submodules" {
+                continue;
+            }
             let value = value
                 .split('#')
                 .next()
@@ -119,8 +122,8 @@ fn workflows_never_checkout_submodules_recursively() {
                 .trim()
                 .trim_matches(['"', '\'']);
             assert!(
-                value != "true" && value != "recursive",
-                "{file}:{} sets `submodules: {value}`; that would try to clone the private docs/internal submodule",
+                value == "false",
+                "{file}:{} sets `submodules: {value}`; only `submodules: false` (or omitting the key) is allowed because any other value may clone the private docs/internal submodule",
                 index + 1
             );
         }
@@ -128,18 +131,39 @@ fn workflows_never_checkout_submodules_recursively() {
 }
 
 #[test]
-fn ci_never_initializes_submodules_recursively() {
+fn workflows_never_recurse_into_submodules() {
+    for (file, contents) in workflow_files() {
+        for (index, line) in contents.lines().enumerate() {
+            assert!(
+                !line.contains("--recurse-submodules"),
+                "{file}:{} uses --recurse-submodules; only the public docs submodule may be fetched",
+                index + 1
+            );
+            assert!(
+                !(line.contains("git submodule update") && line.contains("--recursive")),
+                "{file}:{} runs a recursive `git submodule update`; only the public docs submodule may be fetched",
+                index + 1
+            );
+        }
+    }
+}
+
+#[test]
+fn ci_only_initializes_the_public_docs_submodule() {
     const FILE: &str = ".github/workflows/ci.yml";
     let contents = read_workspace_file(FILE);
     for (index, line) in contents.lines().enumerate() {
+        if !(line.contains("git submodule update") && line.contains("--init")) {
+            continue;
+        }
         assert!(
-            !line.contains("--recurse-submodules"),
-            "{FILE}:{} uses --recurse-submodules; CI must clone only the public docs submodule",
+            line.contains("docs/public"),
+            "{FILE}:{} runs `git submodule update --init` without an explicit docs/public path; that initializes every submodule, including the private docs/internal",
             index + 1
         );
         assert!(
-            !(line.contains("git submodule update") && line.contains("--recursive")),
-            "{FILE}:{} runs a recursive `git submodule update`; CI must clone only the public docs submodule",
+            !line.contains("docs/internal"),
+            "{FILE}:{} initializes docs/internal; CI must only fetch the public docs submodule",
             index + 1
         );
     }
