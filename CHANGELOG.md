@@ -33,6 +33,21 @@ All notable changes to this project are documented here. The format follows
   updated on repeats, `needs-attention` after three, auto-closed on recovery).
 - Sync PRs now carry a `knowledge-sync` label, the owner as reviewer and a
   review checklist; CODEOWNERS covers the synced paths.
+- `install --link`: symlinked installs on Unix (stable absolute targets);
+  `--check` reports valid, broken and wrong links, and the default stays copies.
+- `install --global`: per-CLI global config roots (OpenCode, Claude Code, Codex,
+  Gemini, Copilot), honoring `XDG_CONFIG_HOME`, `CLAUDE_CONFIG_DIR`,
+  `CODEX_HOME` and `COPILOT_HOME`; adapter paths are rewritten to the root and
+  each root gets its own manifest for `--check`. Cursor, Zed, Windsurf,
+  Continue, Aider and Amp are skipped with an explicit message because they
+  have no verified global instructions path.
+- `install.sh` / `install.ps1`: build-or-reuse the CLI, verify its SHA-256
+  (`--sha256`, case-insensitive), support `--dry-run` and forward every
+  `install` flag.
+- Docker image (runtime + `dev` stage; the default stage is the runnable
+  runtime image), a devcontainer and a CI job that builds and smoke-tests it.
+- `docs/installation.md` and the blocked binary-distribution plan
+  (`docs/distribution.md`).
 - Dioxus documentation sources auto-versioned from the crate line
   (`{line}`/`{version}` placeholders resolved from the lockfile or crates.io).
 - `deny.toml` plus a CI job running `cargo deny check` and `cargo audit`.

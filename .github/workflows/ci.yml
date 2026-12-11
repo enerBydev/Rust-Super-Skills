@@ -44,6 +44,41 @@ jobs:
         if: runner.os == 'Linux'
         run: scripts/probe-agents.sh --self-test
 
+      - name: Installer script e2e (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          ./install.sh --dry-run
+          cargo build -q -p ruststack
+          dest="$(mktemp -d)"
+          ./install.sh --bin target/debug/ruststack --target codex --dest "$dest"
+          ./install.sh --bin target/debug/ruststack --target codex --dest "$dest" --check
+          sha="$( (sha256sum target/debug/ruststack 2>/dev/null || shasum -a 256 target/debug/ruststack) | awk '{print $1}')"
+          ./install.sh --bin target/debug/ruststack --target codex --dest "$dest" --check --sha256 "$sha"
+          if ./install.sh --bin target/debug/ruststack --target codex --dest "$dest" --check --sha256 deadbeef; then
+            echo "install.sh: expected the SHA-256 mismatch to fail" >&2
+            exit 1
+          fi
+
+      - name: Installer script e2e (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./install.ps1 -DryRun
+          cargo build -q -p ruststack
+          $dest = Join-Path $env:RUNNER_TEMP "agents"
+          ./install.ps1 -Bin target/debug/ruststack.exe -Target codex -Dest $dest
+          ./install.ps1 -Bin target/debug/ruststack.exe -Target codex -Dest $dest -Check
+          $sha = (Get-FileHash -Algorithm SHA256 target/debug/ruststack.exe).Hash.ToLowerInvariant()
+          ./install.ps1 -Bin target/debug/ruststack.exe -Target codex -Dest $dest -Check -Sha256 $sha
+          $failed = $false
+          try {
+            ./install.ps1 -Bin target/debug/ruststack.exe -Target codex -Dest $dest -Check -Sha256 "deadbeef"
+          } catch {
+            $failed = $true
+          }
+          if (-not $failed) { throw "install.ps1: expected the SHA-256 mismatch to fail" }
+
+
       - name: Validate skills and sources
         run: cargo run -q -p ruststack -- validate
 
@@ -95,6 +130,31 @@ jobs:
 
       - name: Check
         run: cargo check --workspace --all-targets
+
+  # Builds the Docker image (runtime stage) and smoke-tests the CLI against the
+  # pack baked into it. Layer cache is shared through the GitHub Actions cache.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime
+          push: false
+          load: true
+          tags: ruststack:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test
+        run: |
+          docker run --rm ruststack:ci --help
+          docker run --rm ruststack:ci validate
 
   # Supply-chain checks against Cargo.lock: RustSec advisories (cargo audit)
   # plus the policy configured in deny.toml (advisories, licenses, bans,

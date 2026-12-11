@@ -85,7 +85,7 @@ pub enum Command {
         #[arg(long, value_delimiter = ',', default_value = "all")]
         target: Vec<String>,
         /// Destination root (defaults to the project root).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "global")]
         dest: Option<PathBuf>,
         /// Overwrite files that differ.
         #[arg(long)]
@@ -109,6 +109,16 @@ pub enum Command {
         /// `.rust-super-skills/bin/` so agents can search/route without PATH.
         #[arg(long)]
         with_cli: bool,
+        /// Install into each CLI's global config directory ($HOME,
+        /// $XDG_CONFIG_HOME, $CLAUDE_CONFIG_DIR, $CODEX_HOME, $COPILOT_HOME).
+        /// Targets without a verified global path (Cursor, Zed, Windsurf,
+        /// Continue, Aider, Amp) are skipped.
+        #[arg(long)]
+        global: bool,
+        /// Symlink installed files to the pack sources instead of copying
+        /// (Unix only).
+        #[arg(long)]
+        link: bool,
         /// Byte budget for the snapshot copied by `--with-references`
         /// (overrides `settings.max_bundle_bytes`).
         #[arg(long, value_name = "BYTES")]

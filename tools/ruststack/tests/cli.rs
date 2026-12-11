@@ -299,6 +299,102 @@ fn install_with_cli_ships_the_real_binary() {
 }
 
 #[test]
+fn install_global_uses_each_cli_config_root() {
+    let root = workspace_root();
+    let home = tempfile::tempdir().unwrap();
+    let xdg = tempfile::tempdir().unwrap();
+    let run_global = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ruststack"))
+            .args(args)
+            .env_remove("RUSTSTACK_LOCK_DIGEST")
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("XDG_CONFIG_HOME", xdg.path())
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .env_remove("COPILOT_HOME")
+            .current_dir(&root)
+            .output()
+            .expect("run ruststack")
+    };
+
+    let output = run_global(&["install", "--target", "opencode,claude,copilot", "--global"]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(xdg.path().join("opencode/AGENTS.md").is_file());
+    assert!(
+        xdg.path()
+            .join("opencode/skills/rust-core/SKILL.md")
+            .is_file()
+    );
+    assert!(home.path().join(".claude/CLAUDE.md").is_file());
+    assert!(
+        home.path()
+            .join(".claude/skills/rust-core/SKILL.md")
+            .is_file()
+    );
+    assert!(
+        home.path()
+            .join(".copilot/copilot-instructions.md")
+            .is_file()
+    );
+
+    let check = run_global(&[
+        "install",
+        "--target",
+        "opencode,claude,copilot",
+        "--global",
+        "--check",
+    ]);
+    assert!(
+        check.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn install_link_creates_symlinks_and_check_passes() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    let dest_arg = dest.path().to_str().unwrap();
+    let output = run(
+        &root,
+        &["install", "--target", "codex", "--dest", dest_arg, "--link"],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let link = dest.path().join("AGENTS.md");
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+
+    let check = run(
+        &root,
+        &[
+            "install", "--target", "codex", "--dest", dest_arg, "--link", "--check",
+        ],
+    );
+    assert!(
+        check.status.success(),
+        "check failed: {}{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
 fn install_max_bundle_bytes_flag_overrides_the_pack_budget() {
     let pack = test_pack();
     std::fs::create_dir_all(pack.path().join("adapters")).unwrap();
