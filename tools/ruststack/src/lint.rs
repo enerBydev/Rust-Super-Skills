@@ -23,6 +23,7 @@ pub struct BrokenLink {
 
 #[derive(Debug, Default, Serialize)]
 pub struct LintReport {
+    pub schema_version: u32,
     pub files_checked: usize,
     pub broken_links: Vec<BrokenLink>,
     pub fence_errors: Vec<String>,
@@ -44,7 +45,10 @@ impl LintReport {
 
 /// Lint every authored Markdown file in the pack.
 pub fn run(project: &Project, online: bool, transport: &dyn HttpTransport) -> Result<LintReport> {
-    let mut report = LintReport::default();
+    let mut report = LintReport {
+        schema_version: crate::schema::VERSION,
+        ..LintReport::default()
+    };
     let rustfmt_available = command_available("rustfmt");
     if !rustfmt_available {
         report

@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 /// One command execution, persisted as a JSONL line.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RunMetrics {
+    /// Version of the persisted record schema. `0` means the line was written
+    /// before the field existed and should be read as version 1.
+    #[serde(default)]
+    pub schema_version: u32,
     pub command: String,
     pub started_at: String,
     pub duration_ms: u64,
@@ -54,6 +58,7 @@ impl MetricsRecorder {
     pub fn finish(self) -> RunMetrics {
         let duration_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         RunMetrics {
+            schema_version: crate::schema::VERSION,
             command: self.command,
             started_at: self.started_at,
             duration_ms,
@@ -96,6 +101,7 @@ impl RunMetrics {
 /// Aggregated statistics for one command.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct CommandStats {
+    pub schema_version: u32,
     pub command: String,
     pub runs: usize,
     pub errors: u64,
@@ -130,6 +136,7 @@ pub fn aggregate(path: &Path) -> Vec<CommandStats> {
             durations.sort_unstable();
             let total_ms: u64 = durations.iter().sum();
             CommandStats {
+                schema_version: crate::schema::VERSION,
                 command,
                 runs: runs.len(),
                 errors: runs.iter().map(|run| run.errors).sum(),
@@ -194,10 +201,25 @@ mod tests {
         metrics.write(&path).unwrap();
 
         let latest = RunMetrics::latest(&path).expect("latest metrics");
+        assert_eq!(latest.schema_version, crate::schema::VERSION);
         assert_eq!(latest.command, "fetch");
         assert_eq!(latest.counters.get("sources"), Some(&3));
         let lines = fs::read_to_string(&path).unwrap().lines().count();
         assert_eq!(lines, 2);
+    }
+
+    #[test]
+    fn legacy_metrics_lines_without_schema_version_still_parse() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metrics.jsonl");
+        fs::write(
+            &path,
+            "{\"command\":\"fetch\",\"started_at\":\"2026-01-01T00:00:00Z\",\"duration_ms\":1,\"counters\":{},\"errors\":0}\n",
+        )
+        .unwrap();
+        let latest = RunMetrics::latest(&path).expect("legacy line");
+        assert_eq!(latest.schema_version, 0);
+        assert_eq!(latest.command, "fetch");
     }
 
     #[test]
@@ -211,6 +233,7 @@ mod tests {
             ("validate", 5, 0),
         ] {
             RunMetrics {
+                schema_version: crate::schema::VERSION,
                 command: command.to_string(),
                 started_at: "2026-01-01T00:00:00Z".to_string(),
                 duration_ms: duration,
@@ -222,6 +245,7 @@ mod tests {
         }
         let stats = aggregate(&path);
         assert_eq!(stats.len(), 2);
+        assert_eq!(stats[0].schema_version, crate::schema::VERSION);
         let fetch = &stats[0];
         assert_eq!(fetch.command, "fetch");
         assert_eq!(fetch.runs, 3);

@@ -27,6 +27,7 @@ pub mod observability;
 pub mod project;
 pub mod route;
 pub mod scan;
+pub mod schema;
 pub mod search;
 pub mod semantic;
 pub mod status;

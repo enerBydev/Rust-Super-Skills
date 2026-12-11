@@ -57,6 +57,56 @@ fn status_json_is_machine_readable() {
     assert!(value["stale_after_days"].is_number());
 }
 
+#[test]
+fn every_json_report_carries_schema_version() {
+    let pack = valid_pack();
+    std::fs::create_dir_all(pack.path().join("references")).unwrap();
+    // `metrics` runs first, before any command has recorded a run: an empty
+    // log must still produce a versioned report (order-independent case).
+    let commands: &[&[&str]] = &[
+        &["--json", "metrics"],
+        &["--json", "validate"],
+        &["--json", "lint"],
+        &["--json", "eval"],
+        &["--json", "status"],
+        &["--json", "doctor"],
+        &["--json", "verify"],
+        &["--json", "scan"],
+        &["--json", "search", "rust"],
+        &["--json", "ask", "rust"],
+        &["--json", "symbols", "build"],
+        &["--json", "symbols", "query", "rust"],
+        &["--json", "route", "rust"],
+        &["--json", "index", "--check"],
+        &["--json", "notice", "--check"],
+        &["--json", "fetch", "--dry-run", "--offline"],
+        &["--json", "version-drift", "--base", ".ruststack/lock.json"],
+        &["--json", "install", "--check"],
+        &["--json", "feedback", "json report", "--kind", "gap"],
+        &["--json", "new-skill", "rust-json-demo", "--domain", "web"],
+    ];
+    for args in commands {
+        let output = run(pack.path(), args);
+        let value: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+                panic!(
+                    "{args:?}: invalid JSON ({err}); stderr: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            });
+        assert_eq!(value["schema_version"], 1, "{args:?}: {value}");
+        if args[1] == "metrics" {
+            // First command in a fresh pack: the log is empty and the report
+            // must still be versioned.
+            assert_eq!(
+                value["data"],
+                serde_json::json!([]),
+                "empty metrics log must still be versioned: {value}"
+            );
+        }
+    }
+}
+
 /// Minimal pack that passes `validate` once a skill is scaffolded into it.
 fn valid_pack() -> tempfile::TempDir {
     let pack = test_pack();

@@ -1,0 +1,27 @@
+# cargo-mutants configuration: mutation testing is a heavy, manual gate and
+# is intentionally NOT part of CI (each mutant rebuilds and reruns the tests).
+#
+# Install (local tool, not a project dependency):
+#   cargo install cargo-mutants --locked
+#
+# Run focused on the trust boundary first (globs are workspace-relative):
+#   cargo mutants -p ruststack -f tools/ruststack/src/frontmatter.rs
+#   cargo mutants -p ruststack -f tools/ruststack/src/config.rs
+# Full workspace run (hours; use a big timeout):
+#   cargo mutants -p ruststack
+#
+# A surviving mutant means the tests do not pin that behavior: add the missing
+# assertion instead of accepting the mutant. See CONTRIBUTING.md.
+
+# Only mutate product code, never tests or benchmarks.
+examine_globs = ["tools/ruststack/src/**/*.rs"]
+exclude_globs = ["tools/ruststack/tests/**", "tools/ruststack/benches/**"]
+
+# Mutation runs are slower than the baseline test run: allow some slack
+# without letting a hanging mutant block the run forever.
+timeout_multiplier = 2.0
+minimum_test_timeout = 60.0
+build_timeout_multiplier = 3.0
+
+# Do not generate mutants for logging/panic calls (no behavior to pin).
+skip_calls_defaults = true

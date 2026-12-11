@@ -16,6 +16,7 @@ use ruststack::observability;
 use ruststack::project::Project;
 use ruststack::route;
 use ruststack::scan;
+use ruststack::schema;
 use ruststack::search;
 use ruststack::status;
 use ruststack::symbols;
@@ -413,7 +414,19 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
     }
 }
 
+/// Emit a JSON report. Every CLI report carries a root `schema_version`:
+/// object reports get the field injected, and non-object reports (the metrics
+/// aggregate is an array) are wrapped as `{ "schema_version", "data" }`, so an
+/// empty result is versioned too.
 fn emit_json<T: serde::Serialize>(value: &T) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(value)?);
+    let json = serde_json::to_value(value)?;
+    let versioned = match json {
+        serde_json::Value::Object(mut fields) => {
+            fields.insert("schema_version".to_string(), schema::VERSION.into());
+            serde_json::Value::Object(fields)
+        }
+        data => serde_json::json!({ "schema_version": schema::VERSION, "data": data }),
+    };
+    println!("{}", serde_json::to_string_pretty(&versioned)?);
     Ok(())
 }
