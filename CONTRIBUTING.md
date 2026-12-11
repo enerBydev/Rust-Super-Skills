@@ -23,6 +23,40 @@ green.
 6. Open a PR. Knowledge syncs from the automated pipeline are reviewed by a
    human before merge.
 
+Releases are cut by maintainers after merge: see [RELEASING.md](RELEASING.md)
+for the version bump, tag, release notes and dissemination process.
+
+## Documentation
+
+The public docs live in the `docs/public` submodule
+([Rust-Super-Skills-docs.public](https://github.com/enerBydev/Rust-Super-Skills-docs.public)),
+a plain-Markdown repository with no site tooling or CI of its own. The
+superproject owns the pipeline:
+
+- `.github/workflows/docs.yml` lints the docs Markdown with `ruststack lint`
+  (local links and code fences; external links are checked weekly by
+  `link-check.yml`) and builds the GitHub Pages site with Jekyll on every docs
+  change. Deployment only happens from `main`.
+- `scripts/stage-docs-site.sh <dir>` copies `docs/public` into a staging tree
+  and generates the Jekyll `_config.yml`. Nothing is committed to the docs
+  repository: no config, theme or workflow is added there.
+- The site is served at <https://enerbydev.github.io/Rust-Super-Skills/> once
+  Pages is enabled with *Source: GitHub Actions*.
+
+Local preview (requires Ruby + Jekyll):
+
+```bash
+git submodule update --init docs/public
+scripts/stage-docs-site.sh target/docs-site
+gem install jekyll jekyll-relative-links jekyll-readme-index \
+  jekyll-optional-front-matter jekyll-titles-from-headings
+jekyll serve --source target/docs-site
+```
+
+The README demo GIF is a maintainer-provided terminal recording: the README
+keeps a placeholder comment until that asset exists, so do not fabricate or
+generate a fake one.
+
 ## Benchmarks
 
 `ruststack` ships [criterion](https://bheisler.github.io/criterion.rs/book/)

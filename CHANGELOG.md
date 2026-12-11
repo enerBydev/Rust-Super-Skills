@@ -31,6 +31,12 @@ All notable changes to this project are documented here. The format follows
 - `eval` fails cases without expectations (blank strings included).
 - `install --check` verifies the CLI executable bit.
 - CI now runs on `develop` as well.
+- GitHub Pages docs workflow (`docs.yml`): lints the public docs submodule and
+  builds it with Jekyll (`scripts/stage-docs-site.sh`).
+- Release workflow that opens the GitHub Release from the `CHANGELOG.md`
+  section of an existing tag (`scripts/release-notes.sh`).
+- `RELEASING.md`: version sources, release notes template and dissemination
+  checklist.
 
 ### Changed
 
