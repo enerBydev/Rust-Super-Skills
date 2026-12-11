@@ -112,7 +112,7 @@ jobs:
 
   # Line-coverage floor with llvm-cov. The threshold is a floor, not a
   # target: add tests instead of lowering it. Measured baseline on
-  # 2026-12-11: 91.28% lines (`cargo llvm-cov --workspace --summary-only`).
+  # 2026-12-11: 92.01% lines (`cargo llvm-cov --workspace --summary-only`).
   coverage:
     runs-on: ubuntu-latest
     steps:

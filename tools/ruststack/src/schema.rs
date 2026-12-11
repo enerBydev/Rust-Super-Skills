@@ -1,17 +1,14 @@
 //! Versioning for the machine-readable reports emitted with `--json`.
 //!
-//! Every report carries a `schema_version` field. The policy is additive: a
-//! new optional field keeps the version; renaming, removing or reinterpreting
-//! a field bumps it. Consumers should ignore unknown fields and check the
-//! version before depending on newer ones.
+//! Every CLI `--json` output carries a root `schema_version` (added centrally
+//! by `emit_json` in `main.rs`): object reports get the field injected and
+//! array reports are wrapped as `{ "schema_version": N, "data": [...] }`.
 //!
-//! | Report                  | Where                              | Version |
-//! |-------------------------|------------------------------------|---------|
-//! | validate                | `ruststack --json validate`        | 1       |
-//! | lint                    | `ruststack --json lint`            | 1       |
-//! | eval                    | `ruststack --json eval`            | 1       |
-//! | metrics aggregate       | `ruststack --json metrics`         | 1       |
-//! | metrics log line        | `.ruststack/metrics.jsonl`         | 1 (0 = written before versioning) |
+//! | Report            | Where                              | Version |
+//! |-------------------|------------------------------------|---------|
+//! | any command       | `ruststack --json <command>`       | 1       |
+//! | metrics aggregate | `ruststack --json metrics`         | 1 (`{schema_version, data}`) |
+//! | metrics log line  | `.ruststack/metrics.jsonl`         | 1 (0 = written before versioning) |
 
 /// Current report schema version.
 pub const VERSION: u32 = 1;

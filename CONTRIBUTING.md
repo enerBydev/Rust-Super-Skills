@@ -60,7 +60,7 @@ is used. To only check that the benchmarks compile, run
 CI enforces a line-coverage floor with
 [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) (see the `coverage`
 job in `.github/workflows/ci.yml`). The threshold is **80% of lines**; the
-measured baseline on 2026-12-11 was 91.28%. Run it locally:
+measured baseline on 2026-12-11 was 92.01%. Run it locally:
 
 ```bash
 rustup component add llvm-tools
@@ -104,12 +104,14 @@ test bug, not an acceptable result.
 
 ## JSON report schemas
 
-Machine-readable reports carry `schema_version` (see
-`tools/ruststack/src/schema.rs` for the table of report → version). The policy
-is additive: new optional fields keep the version; renaming, removing or
-reinterpreting a field bumps it. Consumers should ignore unknown fields.
-Metrics log lines written before versioning deserialize with
-`schema_version: 0`, which means "treat as version 1".
+Every `ruststack --json <command>` output carries a root `schema_version`
+(see `tools/ruststack/src/schema.rs`). Object reports get the field injected;
+array reports (the metrics aggregate) are wrapped as
+`{ "schema_version": N, "data": [...] }`. The policy is additive: new optional
+fields keep the version; renaming, removing or reinterpreting a field bumps it.
+Consumers should ignore unknown fields. Metrics log lines written before
+versioning deserialize with `schema_version: 0`, which means "treat as
+version 1".
 
 ## Adding a knowledge source
 

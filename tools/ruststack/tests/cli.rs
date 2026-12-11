@@ -58,31 +58,49 @@ fn status_json_is_machine_readable() {
 }
 
 #[test]
-fn json_reports_carry_schema_version() {
+fn every_json_report_carries_schema_version() {
     let pack = valid_pack();
-    for args in [
-        ["--json", "validate"],
-        ["--json", "lint"],
-        ["--json", "eval"],
-        ["--json", "metrics"],
-    ] {
-        let output = run(pack.path(), &args);
-        assert!(
-            output.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        let version = match &value {
-            serde_json::Value::Array(rows) => rows
-                .first()
-                .and_then(|row| row.get("schema_version"))
-                .and_then(serde_json::Value::as_u64),
-            _ => value
-                .get("schema_version")
-                .and_then(serde_json::Value::as_u64),
-        };
-        assert_eq!(version, Some(1), "{args:?}: {value}");
+    std::fs::create_dir_all(pack.path().join("references")).unwrap();
+    // `metrics` runs first, before any command has recorded a run: an empty
+    // log must still produce a versioned report (order-independent case).
+    let commands: &[&[&str]] = &[
+        &["--json", "metrics"],
+        &["--json", "validate"],
+        &["--json", "lint"],
+        &["--json", "eval"],
+        &["--json", "status"],
+        &["--json", "doctor"],
+        &["--json", "verify"],
+        &["--json", "scan"],
+        &["--json", "search", "rust"],
+        &["--json", "route", "rust"],
+        &["--json", "index", "--check"],
+        &["--json", "notice", "--check"],
+        &["--json", "fetch", "--dry-run", "--offline"],
+        &["--json", "version-drift", "--base", ".ruststack/lock.json"],
+        &["--json", "install", "--check"],
+        &["--json", "feedback", "json report", "--kind", "gap"],
+        &["--json", "new-skill", "rust-json-demo", "--domain", "web"],
+    ];
+    for args in commands {
+        let output = run(pack.path(), args);
+        let value: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+                panic!(
+                    "{args:?}: invalid JSON ({err}); stderr: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                )
+            });
+        assert_eq!(value["schema_version"], 1, "{args:?}: {value}");
+        if args[1] == "metrics" {
+            // First command in a fresh pack: the log is empty and the report
+            // must still be versioned.
+            assert_eq!(
+                value["data"],
+                serde_json::json!([]),
+                "empty metrics log must still be versioned: {value}"
+            );
+        }
     }
 }
 
