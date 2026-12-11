@@ -18,6 +18,8 @@ skills/ + adapters/ ──► ruststack install ──► AGENTS.md · .opencode
                                 ruststack verify · lint · scan · eval · metrics ──► CI
 ```
 
+<!-- Demo GIF: pending a maintainer-provided terminal recording; do not fabricate one. -->
+
 ## Qué incluye
 
 - **Router + 14 skills de dominio**: `rust-core`, `rust-async`, `rust-web`,
