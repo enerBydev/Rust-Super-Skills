@@ -57,6 +57,35 @@ fn status_json_is_machine_readable() {
     assert!(value["stale_after_days"].is_number());
 }
 
+#[test]
+fn json_reports_carry_schema_version() {
+    let pack = valid_pack();
+    for args in [
+        ["--json", "validate"],
+        ["--json", "lint"],
+        ["--json", "eval"],
+        ["--json", "metrics"],
+    ] {
+        let output = run(pack.path(), &args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let version = match &value {
+            serde_json::Value::Array(rows) => rows
+                .first()
+                .and_then(|row| row.get("schema_version"))
+                .and_then(serde_json::Value::as_u64),
+            _ => value
+                .get("schema_version")
+                .and_then(serde_json::Value::as_u64),
+        };
+        assert_eq!(version, Some(1), "{args:?}: {value}");
+    }
+}
+
 /// Minimal pack that passes `validate` once a skill is scaffolded into it.
 fn valid_pack() -> tempfile::TempDir {
     let pack = test_pack();

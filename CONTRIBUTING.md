@@ -55,6 +55,62 @@ The data is synthetic and local (temporary trees via `tempfile`); no network
 is used. To only check that the benchmarks compile, run
 `cargo bench --no-run`.
 
+## Coverage
+
+CI enforces a line-coverage floor with
+[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) (see the `coverage`
+job in `.github/workflows/ci.yml`). The threshold is **80% of lines**; the
+measured baseline on 2026-12-11 was 91.28%. Run it locally:
+
+```bash
+rustup component add llvm-tools
+cargo install cargo-llvm-cov --locked
+cargo llvm-cov --workspace --fail-under-lines 80 --summary-only
+```
+
+The threshold is a floor, not a target: if a change drops coverage below it,
+add tests rather than moving the number down.
+
+## Fuzzing and property tests
+
+`tools/ruststack/tests/fuzz_parsers.rs` feeds seeded, reproducible garbage to
+the two parsers that read untrusted text: `SKILL.md` frontmatter and
+`sources/sources.toml`. It needs no network, nightly toolchain or external
+fuzzer and runs with the normal suite:
+
+```bash
+cargo test -p ruststack --test fuzz_parsers
+```
+
+The contract is: malformed input returns a descriptive error, never a panic.
+A failure prints the seed and the exact input; pin that seed to replay it. Any
+new parser of untrusted text should get the same treatment.
+
+## Mutation testing (heavy, optional)
+
+Mutation testing checks that the tests actually pin behavior: every mutant
+(e.g. a flipped comparison) that survives means a missing assertion. It is
+intentionally not in CI because each mutant rebuilds and reruns the tests.
+
+```bash
+cargo install cargo-mutants --locked
+cargo mutants -p ruststack -f tools/ruststack/src/frontmatter.rs  # focused
+cargo mutants -p ruststack                                       # full package (hours)
+```
+
+Configuration lives in `.cargo/mutants.toml`. Start with the trust boundary
+(parsers, source registry, validation, verify); a surviving mutant there is a
+test bug, not an acceptable result.
+
+## JSON report schemas
+
+Machine-readable reports carry `schema_version` (see
+`tools/ruststack/src/schema.rs` for the table of report → version). The policy
+is additive: new optional fields keep the version; renaming, removing or
+reinterpreting a field bumps it. Consumers should ignore unknown fields.
+Metrics log lines written before versioning deserialize with
+`schema_version: 0`, which means "treat as version 1".
+
 ## Adding a knowledge source
 
 Add an entry to `sources/sources.toml`:

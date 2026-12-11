@@ -49,6 +49,7 @@ pub struct EvalOutcome {
 
 #[derive(Debug, Serialize)]
 pub struct EvalReport {
+    pub schema_version: u32,
     pub cases: Vec<EvalOutcome>,
     pub passed: usize,
     pub failed: usize,
@@ -142,6 +143,7 @@ pub fn run(project: &Project) -> Result<EvalReport> {
     let failed = outcomes.iter().filter(|o| o.status == "fail").count();
     let skipped = outcomes.iter().filter(|o| o.status == "skip").count();
     Ok(EvalReport {
+        schema_version: crate::schema::VERSION,
         cases: outcomes,
         passed,
         failed,

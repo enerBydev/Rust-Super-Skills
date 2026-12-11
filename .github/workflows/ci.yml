@@ -110,6 +110,30 @@ jobs:
       - name: Doctor
         run: cargo run -q -p ruststack -- doctor
 
+  # Line-coverage floor with llvm-cov. The threshold is a floor, not a
+  # target: add tests instead of lowering it. Measured baseline on
+  # 2026-12-11: 91.28% lines (`cargo llvm-cov --workspace --summary-only`).
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Coverage (threshold 80%)
+        run: cargo llvm-cov --workspace --fail-under-lines 80 --summary-only
+
   # Compiles the workspace on the oldest supported Rust. rust-toolchain.toml
   # pins stable for local development, so the toolchain is forced via
   # RUSTUP_TOOLCHAIN (higher precedence than rust-toolchain.toml).

@@ -63,3 +63,34 @@ which must contain the agent CLI). A mode the host cannot provide fails with a
 clear message instead of silently running unsandboxed. Limitations: network
 stays available (the agent needs the LLM API), credentials are mounted
 read-only, and the docker image is not built by this harness.
+
+## Real-agent evals (external, non-deterministic)
+
+Probes are the only evals that call a real agent, and they are deliberately
+outside CI: they need credentials, network and a model that can change under
+you. Treat them as a manual quality signal, never as a merge gate.
+
+Preparation:
+
+- one agent CLI on `PATH` with credentials (see above);
+- the `ruststack` binary (the script builds and installs the pack itself);
+- for reference-term cases, a fetched snapshot
+  (`cargo run -p ruststack -- fetch --source <id>`);
+- budget: each probe is one install plus one model call (seconds to minutes),
+  and a real run costs tokens.
+
+```bash
+scripts/probe-agents.sh --self-test                          # fixtures, no agent
+scripts/probe-agents.sh --agent claude --probe async-tokio-select
+scripts/probe-agents.sh --repeat 3 --agent codex --probe cross-domain-dioxus-axum --keep
+```
+
+Scoring is fixed by the script: every `expect` term must appear, no `forbid`
+term may appear, and the answer must contain a `## Routing` section. Because
+answers are non-deterministic:
+
+- use `--repeat N` and keep the median verdict (see above);
+- record the CLI version and the model (`PROBE_MODEL`);
+- keep the transcripts (`reports/probes/<timestamp>/`) when a run fails;
+- never mark a backlog item done from a single lucky run;
+- a `forbid` hit is a routing bug even when every `expect` term passes.
