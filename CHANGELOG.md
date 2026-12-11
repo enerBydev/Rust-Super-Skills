@@ -74,9 +74,18 @@ All notable changes to this project are documented here. The format follows
 - CodeQL code scanning for Rust and GitHub Actions workflows.
 - OpenSSF Scorecard workflow publishing results to the public API and code
   scanning.
+- `ruststack-frontmatter`: the frontmatter parser is now a separate
+  `no_std` + `alloc` crate, reusable by embedded consumers that cannot link
+  the standard library.
+- `scripts/bench-corpus.sh`: reproducible ~500 MB synthetic corpus benchmark
+  for `index`, `validate`, `search` and `scan`.
 
 ### Changed
 
+- `search` and `scan` avoid the per-line allocations that dominated large
+  knowledge snapshots: `search` keeps lines as slices of the file, borrows
+  already-lowercase tokens and skips the ASCII fast path for multiline
+  needles (ranking is unchanged); `scan` matches each pattern once per file.
 - `install --check` hints at `--with-references` / `--with-cli` when the
   manifest drifts.
 - Canonical crates.io metadata (`id`, `max_stable_version`, `max_version`) so
