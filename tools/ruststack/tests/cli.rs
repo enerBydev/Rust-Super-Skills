@@ -57,6 +57,82 @@ fn status_json_is_machine_readable() {
     assert!(value["stale_after_days"].is_number());
 }
 
+/// Minimal pack that passes `validate` once a skill is scaffolded into it.
+fn valid_pack() -> tempfile::TempDir {
+    let pack = test_pack();
+    let root = pack.path();
+    std::fs::create_dir_all(root.join("skills")).unwrap();
+    std::fs::create_dir_all(root.join("evals")).unwrap();
+    std::fs::write(root.join("evals/golden.toml"), "").unwrap();
+    std::fs::create_dir_all(root.join("adapters/cursor")).unwrap();
+    std::fs::create_dir_all(root.join("adapters/copilot")).unwrap();
+    std::fs::create_dir_all(root.join("adapters/commands")).unwrap();
+    for (path, content) in [
+        ("adapters/AGENTS.md", "# Rust Super Skills\n"),
+        ("adapters/CLAUDE.md", "# Rust Super Skills\n"),
+        ("adapters/GEMINI.md", "# Rust Super Skills\n"),
+        (
+            "adapters/cursor/rust-super-skills.mdc",
+            "---\ndescription: test\n---\n# Rust Super Skills\n",
+        ),
+        (
+            "adapters/copilot/copilot-instructions.md",
+            "# Rust Super Skills\n",
+        ),
+        (
+            "adapters/commands/rust-sync.md",
+            "---\ndescription: sync\n---\n# rust-sync\n",
+        ),
+    ] {
+        std::fs::write(root.join(path), content).unwrap();
+    }
+    pack
+}
+
+#[test]
+fn new_skill_scaffolds_a_valid_pack_and_refuses_duplicates() {
+    let pack = valid_pack();
+    let output = run(pack.path(), &["new-skill", "rust-demo", "--domain", "web"]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let skill = std::fs::read_to_string(pack.path().join("skills/rust-demo/SKILL.md")).unwrap();
+    assert!(skill.contains("domain: web"), "{skill}");
+    let router = std::fs::read_to_string(pack.path().join("SKILL.md")).unwrap();
+    assert!(router.contains("related: [rust-demo]"), "{router}");
+    let golden = std::fs::read_to_string(pack.path().join("evals/golden.toml")).unwrap();
+    assert!(golden.contains("id = \"rust-demo-routing\""), "{golden}");
+    assert!(golden.contains("skill = \"rust-demo\""), "{golden}");
+
+    let validate = run(pack.path(), &["validate"]);
+    assert!(
+        validate.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&validate.stdout),
+        String::from_utf8_lossy(&validate.stderr)
+    );
+
+    let duplicate = run(pack.path(), &["new-skill", "rust-demo"]);
+    assert!(!duplicate.status.success());
+
+    let json = run(
+        pack.path(),
+        &["--json", "new-skill", "rust-json", "--domain", "data"],
+    );
+    assert!(
+        json.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&json.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(value["name"], "rust-json");
+    assert_eq!(value["domain"], "data");
+    assert_eq!(value["eval_case"], "rust-json-routing");
+}
+
 #[test]
 fn feedback_roundtrip_writes_jsonl() {
     let pack = test_pack();
@@ -158,6 +234,94 @@ fn install_with_cli_ships_the_real_binary() {
         "check failed: {}{}",
         String::from_utf8_lossy(&check.stdout),
         String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
+fn install_max_bundle_bytes_flag_overrides_the_pack_budget() {
+    let pack = test_pack();
+    std::fs::create_dir_all(pack.path().join("adapters")).unwrap();
+    std::fs::write(
+        pack.path().join("adapters/AGENTS.md"),
+        "# Rust Super Skills\n",
+    )
+    .unwrap();
+    let references = pack.path().join("references/core/demo");
+    std::fs::create_dir_all(&references).unwrap();
+    std::fs::write(references.join("doc.md"), "hello").unwrap();
+
+    // The default 64 MiB budget accepts the snapshot and reports its size.
+    let dest = tempfile::tempdir().unwrap();
+    let dest_arg = dest.path().to_str().unwrap();
+    let output = run(
+        pack.path(),
+        &[
+            "install",
+            "--target",
+            "codex",
+            "--dest",
+            dest_arg,
+            "--with-references",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("[bundle]"), "{stdout}");
+    assert!(stdout.contains("5 bytes"), "{stdout}");
+    assert!(dest.path().join("references/core/demo/doc.md").is_file());
+
+    // A tiny flag budget rejects the install before any write.
+    let rejected = tempfile::tempdir().unwrap();
+    let rejected_arg = rejected.path().to_str().unwrap();
+    let output = run(
+        pack.path(),
+        &[
+            "install",
+            "--target",
+            "codex",
+            "--dest",
+            rejected_arg,
+            "--with-references",
+            "--max-bundle-bytes",
+            "2",
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("bundle budget"),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(std::fs::read_dir(rejected.path()).unwrap().count(), 0);
+
+    // The flag also raises a small pack setting.
+    std::fs::write(
+        pack.path().join("sources/sources.toml"),
+        "[settings]\nmax_bundle_bytes = 2\n",
+    )
+    .unwrap();
+    let raised = tempfile::tempdir().unwrap();
+    let output = run(
+        pack.path(),
+        &[
+            "install",
+            "--target",
+            "codex",
+            "--dest",
+            raised.path().to_str().unwrap(),
+            "--with-references",
+            "--max-bundle-bytes",
+            "1024",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

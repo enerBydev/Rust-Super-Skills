@@ -1,8 +1,22 @@
 # Rust-Super-Skills
 
+[![CI](https://github.com/enerBydev/Rust-Super-Skills/actions/workflows/ci.yml/badge.svg)](https://github.com/enerBydev/Rust-Super-Skills/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
+[![MSRV: 1.88](https://img.shields.io/badge/MSRV-1.88-orange.svg)](Cargo.toml)
+
 Base de conocimiento Rust fullstack, viva y portable, empaquetada como
 **Agent Skills** para cualquier CLI agéntico (OpenCode, Claude Code, Codex,
 Gemini CLI, Cursor, Copilot).
+
+## Arquitectura
+
+```
+sources/sources.toml ──► ruststack fetch ──► references/ ──► ruststack index ──► INDEX.md + llms.txt
+                                                          │
+skills/ + adapters/ ──► ruststack install ──► AGENTS.md · .opencode · .claude · .cursor · copilot
+                                                          │
+                                ruststack verify · lint · scan · eval · metrics ──► CI
+```
 
 ## Qué incluye
 

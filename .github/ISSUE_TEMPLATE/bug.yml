@@ -1,0 +1,50 @@
+name: Bug report
+description: Something in the pack, CLI or adapters is broken
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please include enough detail to reproduce.
+        Never paste secrets or private repository content.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `ruststack --version` or the tag/commit.
+      placeholder: "0.2.0 / v0.2.0 / commit"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - ruststack CLI
+        - Skills / router content
+        - Adapters / install
+        - Knowledge snapshot / sources
+        - Documentation
+        - CI / workflows
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Commands and full output if possible.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, rustc version, agent CLI (OpenCode, Claude Code, Codex...).
+      placeholder: "Linux, rustc 1.100.0, OpenCode 2.4.3"

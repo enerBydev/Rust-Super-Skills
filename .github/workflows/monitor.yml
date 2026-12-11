@@ -1,0 +1,42 @@
+name: knowledge-monitor
+
+on:
+  schedule:
+    - cron: "0 7 * * 1" # Monday 07:00 UTC, one hour after the sync
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: knowledge-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check freshness
+        id: freshness
+        continue-on-error: true
+        run: cargo run -q -p ruststack -- status --fail-on-stale
+
+      - name: Open staleness issue
+        if: steps.freshness.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh issue list --state open --search 'knowledge snapshot is stale in:title' | grep -q .; then
+            echo "Staleness issue already open."
+            exit 0
+          fi
+          gh issue create \
+            --title "chore: knowledge snapshot is stale" \
+            --body "The weekly freshness check failed: at least one source is older than \`stale_after_days\`. Run the **knowledge-sync** workflow and review its PR (fetched content is untrusted data)."

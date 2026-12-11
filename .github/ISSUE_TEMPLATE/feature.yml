@@ -1,0 +1,35 @@
+name: Feature request
+description: A new capability, skill, source or adapter for Rust-Super-Skills
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - New skill / domain
+        - Knowledge source
+        - CLI command
+        - Agent adapter
+        - Retrieval / context
+        - Docs / tooling
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is missing or painful today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should exist? Include the acceptance criterion if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

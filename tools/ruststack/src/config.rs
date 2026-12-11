@@ -56,6 +56,9 @@ impl SourcesFile {
         if self.settings.max_skill_lines == 0 {
             errors.push("settings.max_skill_lines must be greater than zero".to_string());
         }
+        if self.settings.max_bundle_bytes == 0 {
+            errors.push("settings.max_bundle_bytes must be greater than zero".to_string());
+        }
 
         for source in &self.sources {
             if source.id.trim().is_empty() {
@@ -144,6 +147,8 @@ pub struct Settings {
     pub stale_after_days: u64,
     pub max_file_bytes: u64,
     pub max_skill_lines: u64,
+    /// Byte budget for a self-contained install (`--with-references`).
+    pub max_bundle_bytes: u64,
 }
 
 impl Default for Settings {
@@ -156,6 +161,7 @@ impl Default for Settings {
             stale_after_days: 60,
             max_file_bytes: 2_000_000,
             max_skill_lines: 500,
+            max_bundle_bytes: 64 * 1024 * 1024,
         }
     }
 }
@@ -264,6 +270,7 @@ mod tests {
         );
         assert_eq!(file.settings.stale_after_days, 7);
         assert_eq!(file.settings.references_dir, "references");
+        assert_eq!(file.settings.max_bundle_bytes, 67_108_864);
         assert_eq!(file.sources.len(), 3);
         assert!(file.sources[0].enabled);
         assert_eq!(file.sources[0].priority, 3);
@@ -309,6 +316,21 @@ mod tests {
         let errors = file.validate();
         assert!(
             errors.iter().any(|e| e.contains("max_file_bytes")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn validate_rejects_zero_max_bundle_bytes() {
+        let file = parse(
+            r#"
+            [settings]
+            max_bundle_bytes = 0
+            "#,
+        );
+        let errors = file.validate();
+        assert!(
+            errors.iter().any(|e| e.contains("max_bundle_bytes")),
             "{errors:?}"
         );
     }

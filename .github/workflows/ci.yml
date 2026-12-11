@@ -56,8 +56,8 @@ jobs:
 
       # actions/checkout leaves submodules empty, so without this the lint
       # step silently skips the Markdown authored in docs/public. Only the
-      # public submodule is fetched: docs/internal is private and CI has no
-      # credentials for it (lint skips it when absent).
+      # public submodule is fetched: the internal docs repository is private
+      # and CI has no credentials for it (lint skips it when absent).
       - name: Initialize public docs submodule
         run: git submodule update --init docs/public
 
@@ -69,3 +69,24 @@ jobs:
 
       - name: Doctor
         run: cargo run -q -p ruststack -- doctor
+
+  # Compiles the workspace on the oldest supported Rust. rust-toolchain.toml
+  # pins stable for local development, so the toolchain is forced via
+  # RUSTUP_TOOLCHAIN (higher precedence than rust-toolchain.toml).
+  msrv:
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: "1.88"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.88"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check
+        run: cargo check --workspace --all-targets

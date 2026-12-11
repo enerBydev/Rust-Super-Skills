@@ -18,6 +18,11 @@ metrics_file = ".ruststack/metrics.jsonl"
 stale_after_days = 60
 max_file_bytes = 2000000
 max_skill_lines = 500
+# Byte budget for a self-contained install (`install --with-references`):
+# the total size of the snapshot copied from references/. Installs over the
+# budget fail before writing anything. Override per run with
+# `install --max-bundle-bytes <bytes>`.
+max_bundle_bytes = 67108864
 
 # ── Core language ────────────────────────────────────────────────────────────
 
@@ -56,6 +61,55 @@ priority = 2
 tags = ["unsafe", "ffi", "memory"]
 enabled = true
 fetch = { mode = "raw-git", repo = "https://github.com/rust-lang/nomicon.git", include = ["src/*.md"] }
+
+[[source]]
+id = "edition-guide"
+name = "The Rust Edition Guide"
+kind = "book"
+domain = "core"
+url = "https://doc.rust-lang.org/edition-guide/"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["editions", "migration", "language"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/rust-lang/edition-guide.git", include = ["src/*.md"] }
+
+[[source]]
+id = "api-guidelines"
+name = "The Rust API Guidelines"
+kind = "docs"
+domain = "core"
+url = "https://rust-lang.github.io/api-guidelines/"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["api", "design", "libraries"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/rust-lang/api-guidelines.git", include = ["src/*.md"] }
+
+[[source]]
+id = "unsafe-code-guidelines"
+name = "The Unsafe Code Guidelines"
+kind = "book"
+domain = "core"
+url = "https://rust-lang.github.io/unsafe-code-guidelines/"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["unsafe", "memory", "layout"]
+enabled = true
+# Upstream keeps the mdBook under reference/ (there is no src/ at the root).
+fetch = { mode = "raw-git", repo = "https://github.com/rust-lang/unsafe-code-guidelines.git", include = ["reference/src/**/*.md"] }
+
+[[source]]
+id = "style-guide"
+name = "The Rust Style Guide"
+kind = "docs"
+domain = "core"
+url = "https://doc.rust-lang.org/style-guide/"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["style", "formatting", "rustfmt"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/rust-lang/rust.git", include = ["src/doc/style-guide/src/*.md"] }
 
 [[source]]
 id = "thiserror"
@@ -215,6 +269,43 @@ enabled = true
 fetch = { mode = "raw-git", repo = "https://github.com/pola-rs/polars.git", include = ["README.md"] }
 
 # ── Tooling ────────────────────────────────────────────────────────────────
+
+[[source]]
+id = "cargo-book"
+name = "The Cargo Book"
+kind = "book"
+domain = "tooling"
+url = "https://doc.rust-lang.org/cargo/"
+license = "MIT OR Apache-2.0"
+priority = 1
+tags = ["cargo", "build", "workspaces", "dependencies"]
+enabled = true
+# The Cargo book moved from src/doc/src to doc/book/src upstream.
+fetch = { mode = "raw-git", repo = "https://github.com/rust-lang/cargo.git", include = ["doc/book/src/**/*.md"] }
+
+[[source]]
+id = "rustc-book"
+name = "The rustc Book"
+kind = "book"
+domain = "tooling"
+url = "https://doc.rust-lang.org/rustc/"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["rustc", "compiler", "flags"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/rust-lang/rust.git", include = ["src/doc/rustc/src/*.md"] }
+
+[[source]]
+id = "clippy-book"
+name = "The Clippy Book"
+kind = "book"
+domain = "tooling"
+url = "https://doc.rust-lang.org/clippy/"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["clippy", "lints", "tooling"]
+enabled = true
+fetch = { mode = "raw-git", repo = "https://github.com/rust-lang/rust-clippy.git", include = ["book/src/**/*.md"] }
 
 [[source]]
 id = "clap"
