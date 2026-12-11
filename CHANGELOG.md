@@ -8,6 +8,22 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `lint` semantic compile for `rust,compile` fences: `rustc --emit=metadata`
+  for self-contained snippets and a scratch Cargo crate (`cargo check
+  --offline`) when `deps=` is declared; syntax checking is kept and both
+  states are reported.
+- `install --references-for <skill|domain>`: copies only the selected domains
+  of the knowledge snapshot and regenerates `INDEX.md`, `llms.txt` and the
+  per-domain summaries for that scope.
+- Knowledge sources for Bevy, Tauri, Embassy, Ratatui, Diesel, SeaORM and
+  MoonZoon.
+- Domain skills `rust-macros`, `rust-performance`, `rust-ffi`, `rust-security`,
+  `rust-games`, `rust-embedded`, `rust-ml` and `rust-blockchain`, each with a
+  golden routing case.
+- Per-skill audit checklist template (`evals/skill-audit-checklist.md`), kept
+  unsigned until a human review signs it.
+- Spanish translation subset under `es/` (README + `rust-core` and
+  `rust-async` skills); the rest is tracked as pending in `es/README.md`.
 - Dioxus documentation sources auto-versioned from the crate line
   (`{line}`/`{version}` placeholders resolved from the lockfile or crates.io).
 - `deny.toml` plus a CI job running `cargo deny check` and `cargo audit`.

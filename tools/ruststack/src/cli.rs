@@ -92,6 +92,15 @@ pub enum Command {
         /// Also copy the knowledge snapshot next to the adapters.
         #[arg(long)]
         with_references: bool,
+        /// With --with-references, copy only these domains (or the domains of
+        /// these skills). Repeatable and comma-separated.
+        #[arg(
+            long,
+            value_name = "SKILL|DOMAIN",
+            value_delimiter = ',',
+            requires = "with_references"
+        )]
+        references_for: Vec<String>,
         /// Also install the running `ruststack` binary under
         /// `.rust-super-skills/bin/` so agents can search/route without PATH.
         #[arg(long)]

@@ -66,6 +66,22 @@ Create `skills/<name>/SKILL.md`, add it to the router `related` list and to
 what should it do next?* Rust code fences must parse (`lint` checks them with
 rustfmt); mark pseudo-code as ```text.
 
+Rust fences are syntax-checked by default. Tag a self-contained snippet with
+`rust,compile` to also type-check it semantically (`rustc --emit=metadata`):
+
+```rust,compile
+let value: u32 = 1 + 1;
+```
+
+If the snippet needs crates, append `deps=` with the crate names separated by
+`+` (for example the fence info string `rust,compile,deps=thiserror+anyhow`).
+`lint` builds a scratch Cargo crate and runs `cargo check --offline` against
+the local registry cache; when a dependency is not cached the snippet is
+reported as skipped (a warning), never as a false failure.
+
+Snippets that are fragments with undefined names stay as plain `rust` fences
+(syntax only); pseudo-code goes in `text` fences.
+
 ## Code of conduct
 
 Be respectful, assume good intent, and keep reviews about the work.

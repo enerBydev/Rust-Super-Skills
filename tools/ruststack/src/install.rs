@@ -97,6 +97,9 @@ pub struct InstallOptions {
     pub check: bool,
     pub with_references: bool,
     pub with_cli: bool,
+    /// Restrict the copied snapshot to these domains (or skill domains).
+    /// Empty means the whole snapshot.
+    pub references_for: Vec<String>,
     /// Overrides `settings.max_bundle_bytes` for this run.
     pub max_bundle_bytes: Option<u64>,
 }
@@ -130,6 +133,7 @@ impl InstallReport {
         existing: &[u8],
         with_references: bool,
         with_cli: bool,
+        references_for: &[String],
     ) {
         if relative != Path::new(MANIFEST_PATH) {
             return;
@@ -160,6 +164,36 @@ impl InstallReport {
         if let Some(hint) = hint {
             self.hints.push(format!("{MANIFEST_PATH}: {hint}"));
         }
+        let mut installed_scope: Vec<String> = manifest
+            .get("references_for")
+            .and_then(|value| value.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        installed_scope.sort();
+        installed_scope.dedup();
+        let mut current: Vec<String> = references_for.to_vec();
+        current.sort();
+        current.dedup();
+        let hint = if installed_scope != current {
+            if installed_scope.is_empty() {
+                Some("installed without --references-for: re-run without it".to_string())
+            } else {
+                Some(format!(
+                    "installed with --references-for {}: re-run with the same scope",
+                    installed_scope.join(",")
+                ))
+            }
+        } else {
+            None
+        };
+        if let Some(hint) = hint {
+            self.hints.push(format!("{MANIFEST_PATH}: {hint}"));
+        }
     }
 }
 
@@ -167,6 +201,9 @@ impl InstallReport {
 pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallReport> {
     if options.targets.is_empty() {
         bail!("no install target selected");
+    }
+    if !options.references_for.is_empty() && !options.with_references {
+        bail!("--references-for requires --with-references");
     }
     let plan = plan(project, options)?;
     // Budget the self-contained bundle before touching the destination: a
@@ -227,6 +264,7 @@ pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallRep
                     &existing,
                     options.with_references,
                     options.with_cli,
+                    &options.references_for,
                 );
                 continue;
             }
@@ -237,6 +275,7 @@ pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallRep
                     &existing,
                     options.with_references,
                     options.with_cli,
+                    &options.references_for,
                 );
                 continue;
             }
@@ -262,6 +301,7 @@ pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallRep
 /// several targets share (e.g. `AGENTS.md` for OpenCode and Codex).
 fn plan(project: &Project, options: &InstallOptions) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     let mut actions: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
+    let reference_domains = resolve_reference_domains(project, &options.references_for)?;
     let skills: Vec<(String, Vec<u8>)> = skill_files(project)?
         .into_iter()
         .map(|(name, path)| {
@@ -298,6 +338,9 @@ fn plan(project: &Project, options: &InstallOptions) -> Result<BTreeMap<PathBuf,
     if options.with_cli {
         manifest["cli"] = serde_json::Value::Bool(true);
     }
+    if let Some(domains) = &reference_domains {
+        manifest["references_for"] = serde_json::json!(domains);
+    }
     let mut manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
     manifest_bytes.push(b'\n');
     actions.insert(PathBuf::from(MANIFEST_PATH), manifest_bytes);
@@ -327,20 +370,108 @@ fn plan(project: &Project, options: &InstallOptions) -> Result<BTreeMap<PathBuf,
     if options.with_references {
         let references = project.references_dir();
         if references.is_dir() {
-            for entry in WalkDir::new(&references) {
-                let entry = entry?;
-                if !entry.file_type().is_file() {
-                    continue;
+            match &reference_domains {
+                None => {
+                    for entry in WalkDir::new(&references) {
+                        let entry = entry?;
+                        if !entry.file_type().is_file() {
+                            continue;
+                        }
+                        let relative = entry.path().strip_prefix(&references)?;
+                        actions.insert(
+                            PathBuf::from("references").join(relative),
+                            fs::read(entry.path())?,
+                        );
+                    }
                 }
-                let relative = entry.path().strip_prefix(&references)?;
-                actions.insert(
-                    PathBuf::from("references").join(relative),
-                    fs::read(entry.path())?,
-                );
+                Some(domains) => {
+                    // Copy only the selected domains and regenerate the
+                    // manifests for exactly that scope: no manifest links to a
+                    // snapshot that is not in the bundle.
+                    let readme = references.join("README.md");
+                    if readme.is_file() {
+                        actions.insert(PathBuf::from("references/README.md"), fs::read(&readme)?);
+                    }
+                    for domain in domains {
+                        let dir = references.join(domain);
+                        if !dir.is_dir() {
+                            continue;
+                        }
+                        for entry in WalkDir::new(&dir) {
+                            let entry = entry?;
+                            if !entry.file_type().is_file() {
+                                continue;
+                            }
+                            let relative = entry.path().strip_prefix(&references)?;
+                            actions.insert(
+                                PathBuf::from("references").join(relative),
+                                fs::read(entry.path())?,
+                            );
+                        }
+                    }
+                    let manifests = crate::index::render_filtered(project, domains)?;
+                    actions.insert(
+                        PathBuf::from("references/INDEX.md"),
+                        manifests.index.into_bytes(),
+                    );
+                    actions.insert(
+                        PathBuf::from("references/llms.txt"),
+                        manifests.llms.into_bytes(),
+                    );
+                    for (domain, summary) in manifests.summaries {
+                        actions.insert(
+                            PathBuf::from("references").join(domain).join("SUMMARY.md"),
+                            summary.into_bytes(),
+                        );
+                    }
+                }
             }
         }
     }
     Ok(actions)
+}
+
+/// Resolve `--references-for` values to source domains. A value is either a
+/// skill name (its frontmatter `domain`) or a domain declared by a source.
+fn resolve_reference_domains(
+    project: &Project,
+    values: &[String],
+) -> Result<Option<std::collections::BTreeSet<String>>> {
+    if values.is_empty() {
+        return Ok(None);
+    }
+    let known: std::collections::BTreeSet<String> = project
+        .sources
+        .sources
+        .iter()
+        .map(|source| source.domain.clone())
+        .collect();
+    let mut domains = std::collections::BTreeSet::new();
+    for value in values {
+        let skill = project.skills_dir().join(value).join("SKILL.md");
+        if skill.is_file() {
+            let text = fs::read_to_string(&skill)
+                .with_context(|| format!("reading {}", skill.display()))?;
+            let fm = crate::frontmatter::parse(&text)
+                .with_context(|| format!("parsing {}", skill.display()))?;
+            match fm.str("domain") {
+                Some(domain) => {
+                    domains.insert(domain.to_string());
+                    continue;
+                }
+                None => bail!("skill `{value}` declares no domain"),
+            }
+        }
+        if known.contains(value) || project.references_dir().join(value).is_dir() {
+            domains.insert(value.clone());
+            continue;
+        }
+        bail!(
+            "unknown --references-for value `{value}`: use a skill name or one of [{}]",
+            known.into_iter().collect::<Vec<_>>().join(", ")
+        );
+    }
+    Ok(Some(domains))
 }
 
 fn pack_version(project: &Project) -> String {
@@ -500,6 +631,7 @@ mod tests {
             check,
             with_references: false,
             with_cli: false,
+            references_for: Vec::new(),
             max_bundle_bytes: None,
         }
     }
@@ -646,6 +778,109 @@ mod tests {
         opts.with_references = true;
         install(&fixture.project, &opts).unwrap();
         assert!(dest.path().join("references/core/demo/doc.md").is_file());
+    }
+
+    #[test]
+    fn references_for_filters_snapshot_and_manifests() {
+        let fixture = project_with_sources(Vec::new());
+        for (domain, source) in [("core", "demo"), ("web", "demo2")] {
+            let dir = fixture.project.references_dir().join(domain).join(source);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("doc.md"), format!("{domain} doc")).unwrap();
+        }
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Codex], false, true);
+        opts.dest = dest.path().to_path_buf();
+        opts.with_references = true;
+        opts.references_for = vec!["core".to_string()];
+
+        let report = install(&fixture.project, &opts).unwrap();
+        assert!(report.ok(), "{report:?}");
+        assert!(dest.path().join("references/core/demo/doc.md").is_file());
+        assert!(!dest.path().join("references/web").exists());
+
+        let index = fs::read_to_string(dest.path().join("references/INDEX.md")).unwrap();
+        assert!(index.contains("| core | demo |"), "{index}");
+        assert!(!index.contains("| web | demo2 |"), "{index}");
+        let llms = fs::read_to_string(dest.path().join("references/llms.txt")).unwrap();
+        assert!(llms.contains("## core"), "{llms}");
+        assert!(!llms.contains("## web"), "{llms}");
+
+        let manifest: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(dest.path().join(".rust-super-skills/manifest.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(manifest["references_for"][0], "core");
+        assert!(report.bundle_bytes.unwrap() > 0);
+
+        // --check succeeds only with the same scope.
+        let check = install(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                ..opts.clone()
+            },
+        )
+        .unwrap();
+        assert!(check.ok(), "{check:?}");
+
+        let wrong_scope = install(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                references_for: Vec::new(),
+                ..opts
+            },
+        )
+        .unwrap();
+        assert!(!wrong_scope.ok());
+        assert!(
+            wrong_scope
+                .hints
+                .iter()
+                .any(|hint| hint.contains("--references-for")),
+            "{wrong_scope:?}"
+        );
+    }
+
+    #[test]
+    fn references_for_accepts_a_skill_name() {
+        let fixture = project_with_sources(Vec::new());
+        let skill = fixture.project.path("skills/rust-core/SKILL.md");
+        let text = fs::read_to_string(&skill)
+            .unwrap()
+            .replace("triggers:", "domain: core\ntriggers:");
+        fs::write(&skill, text).unwrap();
+        let dir = fixture.project.references_dir().join("core/demo");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("doc.md"), "hello").unwrap();
+
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Codex], false, true);
+        opts.dest = dest.path().to_path_buf();
+        opts.with_references = true;
+        opts.references_for = vec!["rust-core".to_string()];
+        install(&fixture.project, &opts).unwrap();
+        assert!(dest.path().join("references/core/demo/doc.md").is_file());
+    }
+
+    #[test]
+    fn references_for_requires_with_references() {
+        let fixture = project_with_sources(Vec::new());
+        let mut opts = options(vec![Target::Codex], false, true);
+        opts.references_for = vec!["core".to_string()];
+        let err = install(&fixture.project, &opts).unwrap_err().to_string();
+        assert!(err.contains("requires --with-references"), "{err}");
+    }
+
+    #[test]
+    fn references_for_rejects_unknown_values() {
+        let fixture = project_with_sources(Vec::new());
+        let mut opts = options(vec![Target::Codex], false, true);
+        opts.with_references = true;
+        opts.references_for = vec!["nope".to_string()];
+        let err = install(&fixture.project, &opts).unwrap_err().to_string();
+        assert!(err.contains("unknown --references-for"), "{err}");
     }
 
     #[test]

@@ -188,6 +188,54 @@ enabled = true
 fetch = { mode = "raw-git", repo = "https://github.com/serde-rs/serde.git", include = ["README.md"] }
 
 [[source]]
+id = "tauri"
+name = "Tauri documentation index"
+kind = "docs"
+domain = "web"
+url = "https://tauri.app"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["desktop", "webview", "frontend"]
+enabled = true
+fetch = { mode = "http", url = "https://tauri.app/llms.txt", dest = "llms.txt" }
+
+[[source]]
+id = "moonzoon"
+name = "MoonZoon repository overview"
+kind = "repo"
+domain = "web"
+url = "https://moonzoon.rs"
+license = "MIT"
+priority = 3
+tags = ["fullstack", "frontend", "wasm"]
+enabled = true
+fetch = { mode = "http", url = "https://raw.githubusercontent.com/MoonZoon/MoonZoon/main/README.md", dest = "README.md" }
+
+[[source]]
+id = "diesel"
+name = "Diesel repository overview"
+kind = "repo"
+domain = "data"
+url = "https://diesel.rs"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["orm", "sql", "postgres"]
+enabled = true
+fetch = { mode = "http", url = "https://raw.githubusercontent.com/diesel-rs/diesel/master/README.md", dest = "README.md" }
+
+[[source]]
+id = "sea-orm"
+name = "SeaORM documentation index"
+kind = "docs"
+domain = "data"
+url = "https://www.sea-ql.org/SeaORM/"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["orm", "async", "sql"]
+enabled = true
+fetch = { mode = "http", url = "https://www.sea-ql.org/llms.txt", dest = "llms.txt" }
+
+[[source]]
 id = "sqlx"
 name = "SQLx documentation"
 kind = "crate"
@@ -253,6 +301,30 @@ priority = 2
 tags = ["dioxus", "ui"]
 enabled = true
 fetch = { mode = "raw-git", repo = "https://github.com/DioxusLabs/dioxus.git", include = ["README.md"] }
+
+[[source]]
+id = "bevy"
+name = "Bevy repository overview"
+kind = "repo"
+domain = "ui"
+url = "https://bevyengine.org"
+license = "MIT OR Apache-2.0"
+priority = 2
+tags = ["games", "ecs", "engine"]
+enabled = true
+fetch = { mode = "http", url = "https://raw.githubusercontent.com/bevyengine/bevy/main/README.md", dest = "README.md" }
+
+[[source]]
+id = "ratatui"
+name = "Ratatui repository overview"
+kind = "repo"
+domain = "ui"
+url = "https://ratatui.rs"
+license = "MIT"
+priority = 2
+tags = ["tui", "terminal", "widgets"]
+enabled = true
+fetch = { mode = "http", url = "https://raw.githubusercontent.com/ratatui/ratatui/main/README.md", dest = "README.md" }
 
 [[source]]
 id = "leptos-book"
@@ -354,6 +426,18 @@ priority = 3
 tags = ["embedded", "no_std"]
 enabled = true
 fetch = { mode = "raw-git", repo = "https://github.com/rust-embedded/book.git", include = ["src/*.md"] }
+
+[[source]]
+id = "embassy"
+name = "Embassy repository overview"
+kind = "repo"
+domain = "core"
+url = "https://embassy.dev"
+license = "MIT OR Apache-2.0"
+priority = 3
+tags = ["embedded", "async", "no_std"]
+enabled = true
+fetch = { mode = "http", url = "https://raw.githubusercontent.com/embassy-rs/embassy/main/README.md", dest = "README.md" }
 
 # ── Meta / freshness signals ───────────────────────────────────────────────
 
