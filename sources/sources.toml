@@ -206,29 +206,29 @@ id = "dioxus-docs"
 name = "Dioxus documentation index"
 kind = "docs"
 domain = "ui"
-url = "https://dioxuslabs.com/learn/0.7"
+url = "https://dioxuslabs.com/learn"
 license = "MIT OR Apache-2.0"
 priority = 1
 tags = ["dioxus", "ui", "fullstack", "wasm"]
 enabled = true
-# The docs index is versioned: bump the path when `dioxus-crate` reports a new
-# major/minor line (the crates-api source below is the freshness signal).
-fetch = { mode = "http", url = "https://dioxuslabs.com/learn/0.7/llms.txt", dest = "llms.txt" }
+# The docs index is versioned: `{line}` follows the `dioxus` crate version
+# reported by `dioxus-crate` (lockfile first, crates.io otherwise).
+fetch = { mode = "http", url = "https://dioxuslabs.com/learn/{line}/llms.txt", dest = "llms.txt", version_from = "dioxus" }
 
 [[source]]
 id = "dioxus-docs-full"
 name = "Dioxus documentation (full text)"
 kind = "docs"
 domain = "ui"
-url = "https://dioxuslabs.com/learn/0.7"
+url = "https://dioxuslabs.com/learn"
 license = "MIT OR Apache-2.0"
 priority = 1
 tags = ["dioxus", "ui", "fullstack", "wasm"]
 enabled = true
-# Same version note as dioxus-docs: bump the path when dioxus-crate moves line.
+# Same version note as dioxus-docs.
 # llms-full.txt is ~1.9 MB, so it gets a 4 MB budget instead of the global 2 MB.
 max_file_bytes = 4000000
-fetch = { mode = "http", url = "https://dioxuslabs.com/learn/0.7/llms-full.txt", dest = "llms-full.txt" }
+fetch = { mode = "http", url = "https://dioxuslabs.com/learn/{line}/llms-full.txt", dest = "llms-full.txt", version_from = "dioxus" }
 
 [[source]]
 id = "dioxus-repo"
