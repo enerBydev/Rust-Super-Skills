@@ -66,6 +66,10 @@ fn valid_pack() -> tempfile::TempDir {
     std::fs::write(root.join("evals/golden.toml"), "").unwrap();
     std::fs::create_dir_all(root.join("adapters/cursor")).unwrap();
     std::fs::create_dir_all(root.join("adapters/copilot")).unwrap();
+    std::fs::create_dir_all(root.join("adapters/zed")).unwrap();
+    std::fs::create_dir_all(root.join("adapters/windsurf")).unwrap();
+    std::fs::create_dir_all(root.join("adapters/continue")).unwrap();
+    std::fs::create_dir_all(root.join("adapters/aider")).unwrap();
     std::fs::create_dir_all(root.join("adapters/commands")).unwrap();
     for (path, content) in [
         ("adapters/AGENTS.md", "# Rust Super Skills\n"),
@@ -79,6 +83,16 @@ fn valid_pack() -> tempfile::TempDir {
             "adapters/copilot/copilot-instructions.md",
             "# Rust Super Skills\n",
         ),
+        ("adapters/zed/rules.md", "# Rust Super Skills\n"),
+        (
+            "adapters/windsurf/rust-super-skills.md",
+            "---\ntrigger: always_on\n---\n# Rust Super Skills\n",
+        ),
+        (
+            "adapters/continue/rust-super-skills.md",
+            "---\nname: Rust Super Skills\nalwaysApply: true\n---\n# Rust Super Skills\n",
+        ),
+        ("adapters/aider/CONVENTIONS.md", "# Rust Super Skills\n"),
         (
             "adapters/commands/rust-sync.md",
             "---\ndescription: sync\n---\n# rust-sync\n",
@@ -172,6 +186,53 @@ fn install_into_explicit_destination() {
     assert!(dest.path().join("CLAUDE.md").is_file());
     assert!(dest.path().join(".claude/skills/dioxus/SKILL.md").is_file());
     assert!(dest.path().join(".claude/commands/rust-sync.md").is_file());
+}
+
+#[test]
+fn installs_each_new_adapter_and_check_verifies_it() {
+    let root = workspace_root();
+    for (target, file) in [
+        ("zed", ".rules"),
+        ("windsurf", ".windsurf/rules/rust-super-skills.md"),
+        ("continue", ".continue/rules/rust-super-skills.md"),
+        ("aider", "CONVENTIONS.md"),
+        ("amp", "AGENTS.md"),
+    ] {
+        let dest = tempfile::tempdir().unwrap();
+        let dest_arg = dest.path().to_str().unwrap();
+        let output = run(
+            &root,
+            &["install", "--target", target, "--dest", dest_arg, "--force"],
+        );
+        assert!(
+            output.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(dest.path().join(file).is_file(), "{target}: missing {file}");
+        assert!(
+            dest.path()
+                .join(".rust-super-skills/skills/rust-super-skills/SKILL.md")
+                .is_file(),
+            "{target}: missing the portable router"
+        );
+
+        let check = run(
+            &root,
+            &["install", "--target", target, "--dest", dest_arg, "--check"],
+        );
+        assert!(
+            check.status.success(),
+            "{target} check: {}{}",
+            String::from_utf8_lossy(&check.stdout),
+            String::from_utf8_lossy(&check.stderr)
+        );
+        let manifest: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dest.path().join(".rust-super-skills/manifest.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(manifest["targets"][0], target);
+    }
 }
 
 #[test]

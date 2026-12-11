@@ -77,7 +77,8 @@ pub enum Command {
 
     /// Install skills and adapters into an agent layout.
     Install {
-        /// Targets: all, opencode, claude, codex, gemini, cursor, copilot.
+        /// Targets: all, opencode, claude, codex, gemini, cursor, copilot,
+        /// zed, windsurf, continue, aider, amp.
         #[arg(long, value_delimiter = ',', default_value = "all")]
         target: Vec<String>,
         /// Destination root (defaults to the project root).

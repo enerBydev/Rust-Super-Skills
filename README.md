@@ -6,14 +6,14 @@
 
 Base de conocimiento Rust fullstack, viva y portable, empaquetada como
 **Agent Skills** para cualquier CLI agéntico (OpenCode, Claude Code, Codex,
-Gemini CLI, Cursor, Copilot).
+Gemini CLI, Cursor, Copilot, Zed, Windsurf, Continue, Aider y Amp).
 
 ## Arquitectura
 
 ```
 sources/sources.toml ──► ruststack fetch ──► references/ ──► ruststack index ──► INDEX.md + llms.txt
                                                           │
-skills/ + adapters/ ──► ruststack install ──► AGENTS.md · .opencode · .claude · .cursor · copilot
+skills/ + adapters/ ──► ruststack install ──► AGENTS.md · .opencode · .claude · .cursor · copilot · zed · windsurf · continue · aider · amp
                                                           │
                                 ruststack verify · lint · scan · eval · metrics ──► CI
 ```

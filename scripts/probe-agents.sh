@@ -8,10 +8,22 @@
 # A probe passes when every `expect` term is present, no `forbid` term is
 # present and the transcript contains a `## Routing` section.
 #
+# `--repeat N` runs every probe N times and reports the median verdict plus the
+# runs that disagree with it. `--isolation <mode>` wraps each agent run in an
+# OS sandbox (bwrap, firejail or docker) when the host supports it.
+#
+# Known block (backlog A1): the hosted gateway currently maps every MODEL_MAP
+# entry to end-of-life models, so an opencode probe can fail even when the pack
+# and the harness are correct. That is an external gateway problem, not a bug
+# to work around here.
+#
 # Real agent runs need the matching CLI on PATH and credentials:
 #   opencode: `opencode auth login`   (model override: PROBE_MODEL=...)
 #   codex:    `codex login`
 #   claude:   `claude` login or ANTHROPIC_API_KEY
+#   gemini:   Gemini CLI login (GEMINI.md adapter)
+#   cursor:   Cursor CLI (`cursor-agent`) login (.cursor adapter)
+#   copilot:  GitHub Copilot CLI (`copilot`) login (copilot adapter)
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "$0")/.." && pwd)
@@ -23,6 +35,8 @@ probe_names=()
 dry_run=0
 keep=0
 self_test=0
+repeat=1
+isolation="none"
 current_sandbox=""
 report_dir=""
 summary_lines=()
@@ -37,15 +51,20 @@ Install the knowledge pack into a temporary sandbox, run an agent on each
 probe and score the transcript.
 
 Options:
-  --agent <name>   opencode (default), codex or claude
+  --agent <name>   opencode (default), codex, claude, gemini, cursor or copilot
   --probe <name>   Probe to run (repeatable; default: all evals/probes/*.md)
+  --repeat <n>     Run every probe n times and report the median verdict (default: 1)
+  --isolation <m>  none (default), bwrap, firejail or docker. The agent then runs
+                   inside that sandbox; unsupported modes fail with a clear message
   --dry-run        Print the commands without creating sandboxes or running agents
   --keep           Keep each sandbox after the probe finishes
-  --self-test      Exercise frontmatter parsing and scoring with fixtures
+  --self-test      Exercise frontmatter parsing, scoring, median and isolation
   -h, --help       Show this help
 
 Environment:
   PROBE_MODEL      opencode model (default: opencode/subq-savant-1.4-free)
+  PROBE_ISOLATION_IMAGE
+                   docker image used by --isolation docker (default: rust-probe-runner)
 
 Probe format (evals/probes/<name>.md):
 
@@ -166,29 +185,221 @@ agent_command() {
         claude)
             AGENT_CMD=(claude -p "$prompt" --allowedTools "Read,Glob,Grep")
             ;;
+        gemini)
+            AGENT_CMD=(gemini -p "$prompt")
+            ;;
+        cursor)
+            AGENT_CMD=(cursor-agent -p "$prompt")
+            ;;
+        copilot)
+            AGENT_CMD=(copilot -p "$prompt")
+            ;;
+    esac
+}
+
+# Binary that provides the selected agent CLI (cursor ships `cursor-agent`).
+agent_bin() {
+    case "$agent" in
+        cursor) printf 'cursor-agent' ;;
+        *) printf '%s' "$agent" ;;
+    esac
+}
+
+# Actionable hint shown when the selected agent CLI is not available.
+agent_hint() {
+    case "$agent" in
+        opencode) printf 'install OpenCode and run opencode auth login' ;;
+        codex) printf 'install the Codex CLI and run codex login' ;;
+        claude) printf 'install Claude Code and log in, or set ANTHROPIC_API_KEY' ;;
+        gemini) printf 'install the Gemini CLI and authenticate; this harness never installs or logs in for you' ;;
+        cursor) printf 'install the Cursor CLI (cursor-agent) and authenticate; the IDE alone cannot run a probe' ;;
+        copilot) printf 'install the GitHub Copilot CLI (copilot) and authenticate; this harness never installs or logs in for you' ;;
+    esac
+}
+
+# Median of a list of numbers. For an even count of differing middle values it
+# prints `<lower>.5` so the caller can report a split verdict honestly.
+median_of() {
+    local n a b
+    local -a sorted
+    [ $# -gt 0 ] || {
+        printf '0'
+        return
+    }
+    mapfile -t sorted < <(printf '%s\n' "$@" | sort -n)
+    n=${#sorted[@]}
+    if [ $((n % 2)) -eq 1 ]; then
+        printf '%s' "${sorted[$((n / 2))]}"
+        return
+    fi
+    a=${sorted[$((n / 2 - 1))]}
+    b=${sorted[$((n / 2))]}
+    if [ "$a" = "$b" ]; then
+        printf '%s' "$a"
+    else
+        printf '%s.5' "$a"
+    fi
+}
+
+# Median verdict of 1/0 run scores: PASS only with a strict majority.
+median_verdict() {
+    local passes=0 total=$#
+    local score
+    for score in "$@"; do
+        passes=$((passes + score))
+    done
+    if [ $((passes * 2)) -gt "$total" ]; then
+        printf 'PASS'
+    else
+        printf 'FAIL'
+    fi
+}
+
+# Whether the host can provide the requested isolation mode.
+isolation_available() {
+    case "$1" in
+        none) return 0 ;;
+        bwrap) command -v bwrap >/dev/null 2>&1 ;;
+        firejail) command -v firejail >/dev/null 2>&1 ;;
+        docker) command -v docker >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
+isolation_hint() {
+    case "$1" in
+        bwrap) printf "isolation 'bwrap' not supported here: install bubblewrap to use it" ;;
+        firejail) printf "isolation 'firejail' not supported here: install firejail to use it" ;;
+        docker) printf "isolation 'docker' not supported here: install Docker to use it" ;;
+        *) printf "unknown isolation mode: %s (use: none, bwrap, firejail, docker)" "$1" ;;
+    esac
+}
+
+# Bind the top-level directory under $HOME that owns a path (for example
+# ~/.nvm for a node-installed CLI), read-only, unless it is already bound.
+bwrap_bind_home_prefix() {
+    local path=$1 rest prefix
+    case "$path" in
+        "$HOME"/*) ;;
+        *) return ;;
+    esac
+    [ "$path" != "$HOME" ] || return
+    rest=${path#"$HOME"/}
+    prefix="$HOME/${rest%%/*}"
+    [ -e "$prefix" ] || return
+    if [[ " ${BWRAP_BOUND_DIRS[*]-} " != *" $prefix "* ]]; then
+        BWRAP_ARGS+=(--ro-bind "$prefix" "$prefix")
+        BWRAP_BOUND_DIRS+=("$prefix")
+    fi
+}
+
+# Append read-only binds for the agent binary and credentials to BWRAP_ARGS so
+# the sandbox can still authenticate without exposing the rest of $HOME.
+bwrap_agent_binds() {
+    local bin real rel
+    local -a candidates=()
+    bin=$(command -v "$(agent_bin)" 2>/dev/null || true)
+    if [ -n "$bin" ]; then
+        real=$(readlink -f "$bin")
+        bwrap_bind_home_prefix "$bin"
+        bwrap_bind_home_prefix "$real"
+    fi
+    case "$agent" in
+        opencode) candidates=(.config/opencode .local/share/opencode .cache/opencode) ;;
+        codex) candidates=(.codex) ;;
+        claude) candidates=(.claude .config/claude) ;;
+        gemini) candidates=(.gemini .config/gemini) ;;
+        cursor) candidates=(.cursor .config/cursor) ;;
+        copilot) candidates=(.copilot .config/github-copilot) ;;
+        *) candidates=() ;;
+    esac
+    for rel in "${candidates[@]}"; do
+        if [ -e "$HOME/$rel" ]; then
+            BWRAP_ARGS+=(--ro-bind "$HOME/$rel" "$HOME/$rel")
+        fi
+    done
+}
+
+# Build the command that runs AGENT_CMD inside the selected isolation in
+# RUN_CMD. `none` is a pass-through; unsupported modes are rejected by the
+# caller before this point.
+isolation_command() {
+    local sandbox=$1 dir target
+    case "$isolation" in
+        none)
+            RUN_CMD=("${AGENT_CMD[@]}")
+            ;;
+        bwrap)
+            BWRAP_ARGS=(
+                --ro-bind /usr /usr
+                --ro-bind /etc /etc
+                --proc /proc
+                --dev /dev
+                --tmpfs /tmp
+                --tmpfs "$HOME"
+                --bind "$sandbox" "$sandbox"
+                --chdir "$sandbox"
+                --unshare-pid
+                --die-with-parent
+                --new-session
+            )
+            BWRAP_BOUND_DIRS=()
+            # Compatibility symlinks (/bin -> usr/bin, ...) or real directories.
+            for dir in /bin /sbin /lib /lib32 /lib64; do
+                [ -e "$dir" ] || continue
+                if [ -L "$dir" ]; then
+                    target=$(readlink "$dir")
+                    BWRAP_ARGS+=(--symlink "$target" "$dir")
+                else
+                    BWRAP_ARGS+=(--ro-bind "$dir" "$dir")
+                fi
+            done
+            # DNS may live behind /run (systemd-resolved); expose only that.
+            if [ -e /run/systemd/resolve ]; then
+                BWRAP_ARGS+=(--ro-bind /run/systemd/resolve /run/systemd/resolve)
+            fi
+            bwrap_agent_binds
+            RUN_CMD=(bwrap "${BWRAP_ARGS[@]}" -- "${AGENT_CMD[@]}")
+            ;;
+        firejail)
+            # --private replaces $HOME with a fresh directory, so the agent
+            # cannot read the real home; the sandbox stays visible as the cwd.
+            RUN_CMD=(firejail --quiet --private="$sandbox" -- "${AGENT_CMD[@]}")
+            ;;
+        docker)
+            RUN_CMD=(docker run --rm --init -v "$sandbox:/work" -w /work
+                "${PROBE_ISOLATION_IMAGE:-rust-probe-runner}" "${AGENT_CMD[@]}")
+            ;;
     esac
 }
 
 render_command() {
     local word out=""
-    for word in "${AGENT_CMD[@]}"; do
+    for word in "${RUN_CMD[@]}"; do
         out="$out $(shell_quote "$word")"
     done
     printf '%s' "${out# }"
 }
 
 print_dry_run() {
-    local file=$1 name=$2
+    local file=$1 name=$2 run
     parse_probe "$file"
-    printf '# probe: %s (agent: %s)\n' "$name" "$agent"
+    printf '# probe: %s (agent: %s, repeat: %s, isolation: %s)\n' \
+        "$name" "$agent" "$repeat" "$isolation"
     printf 'cargo run -q -p ruststack -- install --target all --dest %s --force --with-references\n' "$(shell_quote '<sandbox>')"
     agent_command "$PROBE_PROMPT" '<sandbox>'
-    printf '(cd %s && %s)\n\n' "$(shell_quote '<sandbox>')" "$(render_command)"
+    isolation_command '<sandbox>'
+    for ((run = 1; run <= repeat; run++)); do
+        printf '# run %s/%s\n' "$run" "$repeat"
+        printf '(cd %s && %s)\n' "$(shell_quote '<sandbox>')" "$(render_command)"
+    done
+    printf '\n'
 }
 
 run_probe() {
     local file=$1 name=$2
-    local sandbox transcript install_log rc=0 reason
+    local sandbox transcript install_log rc=0 reason run suffix median verdict passes=0 score i
+    local -a run_scores=() run_reasons=() discrepant=()
     parse_probe "$file"
 
     sandbox=$(mktemp -d "${TMPDIR:-/tmp}/rust-probe.XXXXXX")
@@ -210,25 +421,67 @@ run_probe() {
         return 0
     fi
 
-    agent_command "$PROBE_PROMPT" "$sandbox"
-    transcript="$report_dir/$agent-$name.md"
-    if (cd "$sandbox" && "${AGENT_CMD[@]}") >"$transcript" 2>&1; then
-        rc=0
-    else
-        rc=$?
-    fi
-    printf '\n[exit code: %s]\n' "$rc" >>"$transcript"
+    for ((run = 1; run <= repeat; run++)); do
+        agent_command "$PROBE_PROMPT" "$sandbox"
+        isolation_command "$sandbox"
+        if [ "$repeat" -eq 1 ]; then
+            suffix=""
+        else
+            suffix="-run$run"
+        fi
+        transcript="$report_dir/$agent-$name$suffix.md"
+        if (cd "$sandbox" && "${RUN_CMD[@]}") >"$transcript" 2>&1; then
+            rc=0
+        else
+            rc=$?
+        fi
+        printf '\n[exit code: %s]\n' "$rc" >>"$transcript"
 
-    if reason=$(score_probe "$transcript" "$PROBE_EXPECT" "$PROBE_FORBID"); then
-        summary_lines+=("PASS $name")
-        printf 'PASS %s\n' "$name" >&2
+        if reason=$(score_probe "$transcript" "$PROBE_EXPECT" "$PROBE_FORBID"); then
+            run_scores+=(1)
+            run_reasons+=("")
+            printf 'run %s/%s PASS %s\n' "$run" "$repeat" "$name" >&2
+        else
+            run_scores+=(0)
+            run_reasons+=("$reason")
+            printf 'run %s/%s FAIL %s: %s\n' "$run" "$repeat" "$name" "$reason" >&2
+        fi
+        if [ "$rc" -ne 0 ]; then
+            printf 'note: agent exited %s for probe %s run %s (transcript kept)\n' "$rc" "$name" "$run" >&2
+        fi
+    done
+
+    median=$(median_of "${run_scores[@]}")
+    verdict=$(median_verdict "${run_scores[@]}")
+    for score in "${run_scores[@]}"; do
+        passes=$((passes + score))
+    done
+    for ((i = 0; i < repeat; i++)); do
+        if [ "$verdict" = PASS ] && [ "${run_scores[$i]}" -eq 0 ]; then
+            discrepant+=("run $((i + 1)) FAIL (${run_reasons[$i]})")
+        elif [ "$verdict" = FAIL ] && [ "${run_scores[$i]}" -eq 1 ]; then
+            discrepant+=("run $((i + 1)) PASS")
+        fi
+    done
+
+    if [ "$verdict" = PASS ]; then
+        summary_lines+=("PASS $name: median $verdict ($passes/$repeat runs, score $median)")
+        printf 'PASS %s: median %s (%s/%s runs)\n' "$name" "$verdict" "$passes" "$repeat" >&2
     else
-        summary_lines+=("FAIL $name: $reason")
+        reason=""
+        for i in "${run_reasons[@]}"; do
+            if [ -n "$i" ]; then
+                reason=$i
+                break
+            fi
+        done
+        summary_lines+=("FAIL $name: median $verdict ($passes/$repeat runs, score $median)${reason:+: $reason}")
         failed_probes=$((failed_probes + 1))
-        printf 'FAIL %s: %s\n' "$name" "$reason" >&2
+        printf 'FAIL %s: median %s (%s/%s runs)%s\n' "$name" "$verdict" "$passes" "$repeat" "${reason:+: $reason}" >&2
     fi
-    if [ "$rc" -ne 0 ]; then
-        printf 'note: agent exited %s for probe %s (transcript kept)\n' "$rc" "$name" >&2
+    if [ ${#discrepant[@]} -gt 0 ]; then
+        summary_lines+=("discrepant $name: ${discrepant[*]}")
+        printf 'discrepant %s: %s\n' "$name" "${discrepant[*]}" >&2
     fi
 
     if [ "$keep" -eq 1 ]; then
@@ -264,6 +517,43 @@ check_eq() {
     fi
 }
 
+# Prove with the real bwrap wrapper that a process cannot read a file outside
+# the sandbox. Skipped (not failed) when bubblewrap is unavailable.
+run_isolation_self_test() {
+    local tmp sandbox
+    if ! isolation_available bwrap; then
+        printf 'selftest skip: bwrap not available for the isolation check\n'
+        return
+    fi
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/probe-isolation.XXXXXX")
+    sandbox="$tmp/sandbox"
+    mkdir -p "$sandbox"
+    printf 'inside\n' >"$sandbox/inside.txt"
+    printf 'outside\n' >"$tmp/outside.txt"
+
+    local saved_agent=$agent saved_isolation=$isolation
+    cat >"$sandbox/probe.sh" <<'EOF'
+#!/bin/sh
+cat inside.txt || exit 1
+if cat "$1" 2>/dev/null; then
+    exit 1
+fi
+EOF
+    agent=stub
+    isolation=bwrap
+    AGENT_CMD=(sh probe.sh "$tmp/outside.txt")
+    isolation_command "$sandbox"
+    if (cd "$sandbox" && "${RUN_CMD[@]}") >/dev/null 2>&1; then
+        printf 'selftest ok: bwrap hides files outside the sandbox\n'
+    else
+        printf 'selftest FAIL: bwrap isolation could not hide the outside file\n' >&2
+        self_test_failed=1
+    fi
+    agent=$saved_agent
+    isolation=$saved_isolation
+    rm -rf "$tmp"
+}
+
 run_self_test() {
     local tmp
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/probe-selftest.XXXXXX")
@@ -296,7 +586,17 @@ EOF
     check_score "empty expect and forbid" 0 "$tmp/pass.md" "" ""
     check_score "empty lists still require Routing" 1 "$tmp/no-routing.md" "" ""
 
+    check_eq "median odd majority" "$(median_of 0 1 1)" "1"
+    check_eq "median odd unanimous" "$(median_of 1 1 1)" "1"
+    check_eq "median even split" "$(median_of 1 0)" "0.5"
+    check_eq "median even agreement" "$(median_of 1 1 0 0)" "0.5"
+    check_eq "median verdict majority" "$(median_verdict 1 1 0)" "PASS"
+    check_eq "median verdict tie fails" "$(median_verdict 1 0)" "FAIL"
+    check_eq "median verdict minority" "$(median_verdict 1 0 0)" "FAIL"
+    check_eq "isolation none always available" "$(isolation_available none && printf yes)" "yes"
+
     rm -rf "$tmp"
+    run_isolation_self_test
     if [ "$self_test_failed" -ne 0 ]; then
         printf 'selftest: FAILED\n' >&2
         exit 1
@@ -314,6 +614,20 @@ while [ $# -gt 0 ]; do
         --probe)
             [ $# -ge 2 ] || die "--probe needs a value"
             probe_names+=("$2")
+            shift 2
+            ;;
+        --repeat)
+            [ $# -ge 2 ] || die "--repeat needs a value"
+            case "$2" in
+                '' | *[!0-9]*) die "--repeat needs a positive integer, got: $2" ;;
+            esac
+            [ "$2" -ge 1 ] || die "--repeat needs a positive integer, got: $2"
+            repeat=$2
+            shift 2
+            ;;
+        --isolation)
+            [ $# -ge 2 ] || die "--isolation needs a value"
+            isolation=$2
             shift 2
             ;;
         --dry-run)
@@ -339,9 +653,17 @@ while [ $# -gt 0 ]; do
 done
 
 case "$agent" in
-    opencode | codex | claude) ;;
-    *) die "unknown agent: $agent (use: opencode, codex, claude)" ;;
+    opencode | codex | claude | gemini | cursor | copilot) ;;
+    *) die "unknown agent: $agent (use: opencode, codex, claude, gemini, cursor, copilot)" ;;
 esac
+
+case "$isolation" in
+    none | bwrap | firejail | docker) ;;
+    *) die "$(isolation_hint "$isolation")" ;;
+esac
+if ! isolation_available "$isolation"; then
+    die "$(isolation_hint "$isolation")"
+fi
 
 if [ "$self_test" -eq 1 ]; then
     run_self_test
@@ -373,8 +695,9 @@ if [ "$dry_run" -eq 0 ]; then
     timestamp=$(date '+%Y%m%d-%H%M%S')
     report_dir="$reports_root/$timestamp"
     mkdir -p "$report_dir"
-    if ! command -v "$agent" >/dev/null 2>&1; then
-        die "agent CLI not found on PATH: $agent"
+    bin=$(agent_bin)
+    if ! command -v "$bin" >/dev/null 2>&1; then
+        die "agent CLI not available: $bin not found on PATH; $(agent_hint)"
     fi
 fi
 
@@ -395,7 +718,17 @@ printf '\n== probe summary (%s) ==\n' "$agent"
 for line in "${summary_lines[@]}"; do
     printf '%s\n' "$line"
 done
+{
+    printf '# Probe summary\n\n'
+    printf -- '- agent: %s\n' "$agent"
+    printf -- '- repeat: %s\n' "$repeat"
+    printf -- '- isolation: %s\n\n' "$isolation"
+    for line in "${summary_lines[@]}"; do
+        printf -- '- %s\n' "$line"
+    done
+} >"$report_dir/summary.md"
 printf 'transcripts: %s\n' "$report_dir"
+printf 'summary: %s/summary.md\n' "$report_dir"
 
 if [ "$failed_probes" -ne 0 ]; then
     printf 'result: %s probe(s) failed\n' "$failed_probes" >&2

@@ -39,6 +39,11 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+      # The isolation fixture uses bubblewrap and is skipped when absent.
+      - name: Probe harness self-test
+        if: runner.os == 'Linux'
+        run: scripts/probe-agents.sh --self-test
+
       - name: Validate skills and sources
         run: cargo run -q -p ruststack -- validate
 
