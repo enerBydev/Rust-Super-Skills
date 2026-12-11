@@ -8,6 +8,7 @@ use ruststack::index;
 use ruststack::install::{self, InstallOptions, Target};
 use ruststack::lint;
 use ruststack::metrics::MetricsRecorder;
+use ruststack::new_skill;
 use ruststack::notice;
 use ruststack::observability;
 use ruststack::project::Project;
@@ -59,6 +60,16 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 print!("{}", validate::render_human(&report));
             }
             Ok(if report.ok() { 0 } else { 1 })
+        }
+        Command::NewSkill { name, domain } => {
+            let report = new_skill::create(project, name, domain)?;
+            metrics.incr("files_created", report.created.len() as u64);
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", new_skill::render_human(&report));
+            }
+            Ok(0)
         }
         Command::Fetch {
             source,

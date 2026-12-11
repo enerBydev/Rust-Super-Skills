@@ -19,6 +19,7 @@ pub mod index;
 pub mod install;
 pub mod lint;
 pub mod metrics;
+pub mod new_skill;
 pub mod notice;
 pub mod observability;
 pub mod project;

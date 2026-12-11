@@ -29,6 +29,15 @@ pub enum Command {
     /// Validate sources, skills, router, adapters and evals.
     Validate,
 
+    /// Scaffold a new domain skill, its router entry and a golden eval case.
+    NewSkill {
+        /// Skill name: lowercase slug (a-z, 0-9, -).
+        name: String,
+        /// Skill domain: core, async, web, ui, data or tooling.
+        #[arg(long, default_value = "core")]
+        domain: String,
+    },
+
     /// Fetch canonical knowledge into references/.
     Fetch {
         /// Only fetch these source ids (repeatable).
@@ -180,6 +189,7 @@ impl Command {
     pub fn name(&self) -> &'static str {
         match self {
             Command::Validate => "validate",
+            Command::NewSkill { .. } => "new-skill",
             Command::Fetch { .. } => "fetch",
             Command::Index { .. } => "index",
             Command::Notice { .. } => "notice",
