@@ -59,6 +59,9 @@ pub enum Command {
         /// longer declared in sources.toml or are disabled.
         #[arg(long)]
         prune: bool,
+        /// Maximum number of sources fetched concurrently.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
     },
 
     /// Generate or verify references/INDEX.md and llms.txt.
@@ -77,11 +80,12 @@ pub enum Command {
 
     /// Install skills and adapters into an agent layout.
     Install {
-        /// Targets: all, opencode, claude, codex, gemini, cursor, copilot.
+        /// Targets: all, opencode, claude, codex, gemini, cursor, copilot,
+        /// zed, windsurf, continue, aider, amp.
         #[arg(long, value_delimiter = ',', default_value = "all")]
         target: Vec<String>,
         /// Destination root (defaults to the project root).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "global")]
         dest: Option<PathBuf>,
         /// Overwrite files that differ.
         #[arg(long)]
@@ -92,10 +96,29 @@ pub enum Command {
         /// Also copy the knowledge snapshot next to the adapters.
         #[arg(long)]
         with_references: bool,
+        /// With --with-references, copy only these domains (or the domains of
+        /// these skills). Repeatable and comma-separated.
+        #[arg(
+            long,
+            value_name = "SKILL|DOMAIN",
+            value_delimiter = ',',
+            requires = "with_references"
+        )]
+        references_for: Vec<String>,
         /// Also install the running `ruststack` binary under
         /// `.rust-super-skills/bin/` so agents can search/route without PATH.
         #[arg(long)]
         with_cli: bool,
+        /// Install into each CLI's global config directory ($HOME,
+        /// $XDG_CONFIG_HOME, $CLAUDE_CONFIG_DIR, $CODEX_HOME, $COPILOT_HOME).
+        /// Targets without a verified global path (Cursor, Zed, Windsurf,
+        /// Continue, Aider, Amp) are skipped.
+        #[arg(long)]
+        global: bool,
+        /// Symlink installed files to the pack sources instead of copying
+        /// (Unix only).
+        #[arg(long)]
+        link: bool,
         /// Byte budget for the snapshot copied by `--with-references`
         /// (overrides `settings.max_bundle_bytes`).
         #[arg(long, value_name = "BYTES")]
@@ -140,7 +163,7 @@ pub enum Command {
 
     /// Search the knowledge snapshot for a term.
     Search {
-        /// Term to look for (case-insensitive).
+        /// Term to look for (case-insensitive, BM25-ranked).
         query: String,
         /// Restrict to a domain (core, async, web, ui, data, tooling, meta).
         #[arg(long)]
@@ -151,6 +174,48 @@ pub enum Command {
         /// Maximum hits (0 = all).
         #[arg(long, default_value_t = 50)]
         limit: usize,
+        /// Lines of surrounding context per hit.
+        #[arg(long, default_value_t = 0)]
+        context: usize,
+        /// Approximate token budget for hits (0 = unlimited).
+        #[arg(long, default_value_t = 4000)]
+        token_budget: usize,
+        /// Maximum hits kept per file (0 = unlimited).
+        #[arg(long, default_value_t = 3)]
+        max_per_file: usize,
+        /// Use external embeddings when available, else fall back to BM25.
+        #[arg(long)]
+        semantic: bool,
+    },
+
+    /// Retrieve minimal context for a question and render an agent prompt.
+    Ask {
+        /// Question or task description.
+        query: String,
+        /// Restrict retrieval to a domain.
+        #[arg(long)]
+        domain: Option<String>,
+        /// Restrict retrieval to a source id.
+        #[arg(long)]
+        source: Option<String>,
+        /// Maximum retrieved snippets.
+        #[arg(long, default_value_t = 6)]
+        limit: usize,
+        /// Lines of surrounding context per snippet.
+        #[arg(long, default_value_t = 1)]
+        context: usize,
+        /// Approximate token budget for retrieved context.
+        #[arg(long, default_value_t = 2000)]
+        token_budget: usize,
+    },
+
+    /// Serve the knowledge pack over the Model Context Protocol (stdio).
+    Mcp,
+
+    /// Build or query the symbol index (rustdoc JSON, Markdown fallback).
+    Symbols {
+        #[command(subcommand)]
+        action: SymbolsAction,
     },
 
     /// Rank domain skills for a query using trigger metadata.
@@ -184,6 +249,20 @@ pub enum Command {
     Eval,
 }
 
+#[derive(Debug, Subcommand)]
+pub enum SymbolsAction {
+    /// Build `.ruststack/symbols.json` from rustdoc JSON (or Markdown headings).
+    Build,
+    /// Look up a symbol by full path, `::` suffix or substring.
+    Query {
+        /// Symbol to find, e.g. `axum::middleware::from_fn`.
+        symbol: String,
+        /// Maximum matches.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+}
+
 impl Command {
     /// Stable command name used in metrics.
     pub fn name(&self) -> &'static str {
@@ -200,6 +279,9 @@ impl Command {
             Command::Lint { .. } => "lint",
             Command::VersionDrift { .. } => "version-drift",
             Command::Search { .. } => "search",
+            Command::Ask { .. } => "ask",
+            Command::Mcp => "mcp",
+            Command::Symbols { .. } => "symbols",
             Command::Route { .. } => "route",
             Command::Scan { .. } => "scan",
             Command::Metrics => "metrics",

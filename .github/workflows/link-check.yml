@@ -7,14 +7,16 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: online-link-check
   cancel-in-progress: false
 
 jobs:
-  lint:
+  online-links:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -22,6 +24,28 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # actions/checkout leaves submodules empty, so without this the online
+      # check silently skips the Markdown authored in docs/public. Only the
+      # public submodule is fetched (same policy as ci.yml).
+      - name: Initialize public docs submodule
+        run: git submodule update --init docs/public
+
       - name: Check external links
+        id: links
         continue-on-error: true
         run: cargo run -q -p ruststack -- lint --online
+
+      # The check is advisory and never blocks CI, but a silent failure hides
+      # broken links for weeks: surface it as an issue instead.
+      - name: Open broken-links issue
+        if: steps.links.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh issue list --state open --search 'online link check failed in:title' | grep -q .; then
+            echo "Broken-links issue already open."
+            exit 0
+          fi
+          gh issue create \
+            --title "chore: online link check failed" \
+            --body "The weekly online link check failed: broken external links were reported, or ruststack could not build or run. See the [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) for details."

@@ -8,9 +8,51 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- `ruststack new-skill <name> [--domain <domain>]`: scaffolds a skill, updates
-  the router and adds a golden routing case (rollback on write errors, EOL
-  preserved).
+- `lint` semantic compile for `rust,compile` fences: `rustc --emit=metadata`
+  for self-contained snippets and a scratch Cargo crate (`cargo check
+  --offline`) when `deps=` is declared; syntax checking is kept and both
+  states are reported.
+- `install --references-for <skill|domain>`: copies only the selected domains
+  of the knowledge snapshot and regenerates `INDEX.md`, `llms.txt` and the
+  per-domain summaries for that scope.
+- Knowledge sources for Bevy, Tauri, Embassy, Ratatui, Diesel, SeaORM and
+  MoonZoon.
+- Domain skills `rust-macros`, `rust-performance`, `rust-ffi`, `rust-security`,
+  `rust-games`, `rust-embedded`, `rust-ml` and `rust-blockchain`, each with a
+  golden routing case.
+- Per-skill audit checklist template (`evals/skill-audit-checklist.md`), kept
+  unsigned until a human review signs it.
+- Spanish translation subset under `es/` (README + `rust-core` and
+  `rust-async` skills); the rest is tracked as pending in `es/README.md`.
+- Conditional GET for HTTP sources: `ETag`/`Last-Modified` are stored in the
+  lockfile and a `304 Not Modified` reuses the snapshot without downloading the
+  body again.
+- Bounded parallel fetch (`fetch --jobs`, default 4) with deterministic report
+  and lockfile ordering.
+- Per-source failure issues in the knowledge sync (opened on first failure,
+  updated on repeats, `needs-attention` after three, auto-closed on recovery).
+- Sync PRs now carry a `knowledge-sync` label, the owner as reviewer and a
+  review checklist; CODEOWNERS covers the synced paths.
+- `install --link`: symlinked installs on Unix (stable absolute targets);
+  `--check` reports valid, broken and wrong links, and the default stays copies.
+- `install --global`: per-CLI global config roots (OpenCode, Claude Code, Codex,
+  Gemini, Copilot), honoring `XDG_CONFIG_HOME`, `CLAUDE_CONFIG_DIR`,
+  `CODEX_HOME` and `COPILOT_HOME`; adapter paths are rewritten to the root and
+  each root gets its own manifest for `--check`. Cursor, Zed, Windsurf,
+  Continue, Aider and Amp are skipped with an explicit message because they
+  have no verified global instructions path.
+- `install.sh` / `install.ps1`: build-or-reuse the CLI, verify its SHA-256
+  (`--sha256`, case-insensitive), support `--dry-run` and forward every
+  `install` flag.
+- Docker image (runtime + `dev` stage; the default stage is the runnable
+  runtime image), a devcontainer and a CI job that builds and smoke-tests it.
+- `docs/installation.md` and the blocked binary-distribution plan
+  (`docs/distribution.md`).
+- Dioxus documentation sources auto-versioned from the crate line
+  (`{line}`/`{version}` placeholders resolved from the lockfile or crates.io).
+- `deny.toml` plus a CI job running `cargo deny check` and `cargo audit`.
+- Multi-agent probe harness (`scripts/probe-agents.sh`) with expect/forbid
+  scoring, `--dry-run`, `--keep` and `--self-test`.
 - Per-domain `references/<domain>/SUMMARY.md` generated and verified by
   `ruststack index`.
 - Automated submodule-policy test: public CI never needs the private docs repo.
@@ -29,9 +71,27 @@ All notable changes to this project are documented here. The format follows
 - `eval` fails cases without expectations (blank strings included).
 - `install --check` verifies the CLI executable bit.
 - CI now runs on `develop` as well.
+- CodeQL code scanning for Rust and GitHub Actions workflows.
+- OpenSSF Scorecard workflow publishing results to the public API and code
+  scanning.
+- `ruststack-frontmatter`: the frontmatter parser is now a separate
+  `no_std` + `alloc` crate, reusable by embedded consumers that cannot link
+  the standard library.
+- `scripts/bench-corpus.sh`: reproducible ~500 MB synthetic corpus benchmark
+  for `index`, `validate`, `search` and `scan`.
+- GitHub Pages docs workflow (`docs.yml`): lints the public docs submodule and
+  builds it with Jekyll (`scripts/stage-docs-site.sh`).
+- Release workflow that opens the GitHub Release from the `CHANGELOG.md`
+  section of an existing tag (`scripts/release-notes.sh`).
+- `RELEASING.md`: version sources, release notes template and dissemination
+  checklist.
 
 ### Changed
 
+- `search` and `scan` avoid the per-line allocations that dominated large
+  knowledge snapshots: `search` keeps lines as slices of the file, borrows
+  already-lowercase tokens and skips the ASCII fast path for multiline
+  needles (ranking is unchanged); `scan` matches each pattern once per file.
 - `install --check` hints at `--with-references` / `--with-cli` when the
   manifest drifts.
 - Canonical crates.io metadata (`id`, `max_stable_version`, `max_version`) so

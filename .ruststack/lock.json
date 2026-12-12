@@ -36,6 +36,13 @@
       "bytes": 101,
       "crate_version": "0.8.9"
     },
+    "bevy": {
+      "fetched_at": "2026-12-11T21:07:53Z",
+      "hash": "dd2327c348fe01e66f585fd00f8cf06b07396afaf9194c228a6291b87a314c2f",
+      "files": 1,
+      "bytes": 7650,
+      "crate_version": null
+    },
     "cargo-book": {
       "fetched_at": "2026-12-10T08:17:12Z",
       "hash": "19b551d1902c2cf04ad618dff839da8c17189f10a50c33f66007eee6f9690ee0",
@@ -55,6 +62,13 @@
       "hash": "0d8a1b67784d11977888addf89615d224999913dfc3a9437ac559f0ad6a5b2b0",
       "files": 37,
       "bytes": 252304,
+      "crate_version": null
+    },
+    "diesel": {
+      "fetched_at": "2026-12-11T21:07:52Z",
+      "hash": "ebc2183eee68e455dcf20870ed7f95c9be9b7e0437de4dd95b206f1426b68d43",
+      "files": 1,
+      "bytes": 9051,
       "crate_version": null
     },
     "dioxus-crate": {
@@ -92,6 +106,13 @@
       "bytes": 193159,
       "crate_version": null
     },
+    "embassy": {
+      "fetched_at": "2026-12-11T21:07:53Z",
+      "hash": "d3057f7be4addba786e47475e16eaf62632c661aa0bde3a26edf8964ff3b51b9",
+      "files": 1,
+      "bytes": 9081,
+      "crate_version": null
+    },
     "leptos-book": {
       "fetched_at": "2026-12-08T08:13:14Z",
       "hash": "77e9e95f0a067027eb8178a2d63e252b712113feb12a915832ca385735d18a40",
@@ -99,11 +120,25 @@
       "bytes": 451100,
       "crate_version": null
     },
+    "moonzoon": {
+      "fetched_at": "2026-12-11T21:07:52Z",
+      "hash": "571c357ebc1f5c76aceb0b84112697b46fe4d5935db37de2e3dc26945e814a95",
+      "files": 1,
+      "bytes": 7191,
+      "crate_version": null
+    },
     "polars": {
       "fetched_at": "2026-12-08T08:13:18Z",
       "hash": "68d09d79659b1eb1b9538417defc99916d9918319d2d24cd80d878c3f33ddcf6",
       "files": 1,
       "bytes": 7202,
+      "crate_version": null
+    },
+    "ratatui": {
+      "fetched_at": "2026-12-11T21:07:53Z",
+      "hash": "3a2c4495083e6953ec65de964c1a7780fda5ba03de2a6215190155139775b1a2",
+      "files": 1,
+      "bytes": 8480,
       "crate_version": null
     },
     "rust-blog": {
@@ -148,6 +183,13 @@
       "bytes": 309289,
       "crate_version": null
     },
+    "sea-orm": {
+      "fetched_at": "2026-12-11T21:07:52Z",
+      "hash": "25300e0a9aa3f7ff297172a8b72f1afa23e0418063b03a1c08f0d7c3ce733b7a",
+      "files": 1,
+      "bytes": 160494,
+      "crate_version": null
+    },
     "serde": {
       "fetched_at": "2026-12-08T08:13:09Z",
       "hash": "2b83776f30886c3dfcc70a01f6883ee4d59a73260cf151ba312ef63528e1bfe0",
@@ -167,6 +209,13 @@
       "hash": "8eff87f8769b4d48e2a13a6364fcc4d94fa0a0f153a0ac788af7610a865db70e",
       "files": 11,
       "bytes": 63516,
+      "crate_version": null
+    },
+    "tauri": {
+      "fetched_at": "2026-12-11T21:07:51Z",
+      "hash": "3d0bc6f05f26f7229fed3c98ee503e03c49212d10ecfdef30a52a29fb740b52d",
+      "files": 1,
+      "bytes": 2798,
       "crate_version": null
     },
     "this-week-in-rust": {

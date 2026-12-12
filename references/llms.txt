@@ -12,6 +12,7 @@
 - anyhow: 1 files (5.9 KiB)
 - api-guidelines: 15 files (90.1 KiB)
 - edition-guide: 56 files (188.6 KiB)
+- embassy: 1 files (8.9 KiB)
 - rust-book: 112 files (1.2 MiB)
 - rust-embedded-book: 45 files (214.8 KiB)
 - rust-reference: 121 files (1.1 MiB)
@@ -22,7 +23,9 @@
 
 ## data
 
+- diesel: 1 files (8.8 KiB)
 - polars: 1 files (7.0 KiB)
+- sea-orm: 1 files (156.7 KiB)
 - sqlx: 1 files (18.9 KiB)
 
 ## meta
@@ -42,14 +45,18 @@
 
 ## ui
 
+- bevy: 1 files (7.5 KiB)
 - dioxus-docs: 1 files (12.3 KiB)
 - dioxus-docs-full: 1 files (1.8 MiB)
 - dioxus-repo: 1 files (11.7 KiB)
 - leptos-book: 60 files (440.5 KiB)
+- ratatui: 1 files (8.3 KiB)
 - wasm-bindgen: 154 files (402.2 KiB)
 
 ## web
 
 - axum: 20 files (86.0 KiB)
+- moonzoon: 1 files (7.0 KiB)
 - serde: 1 files (4.3 KiB)
+- tauri: 1 files (2.7 KiB)
 

@@ -1,12 +1,14 @@
 use anyhow::Result;
 use clap::Parser;
-use ruststack::cli::{Cli, Command};
+use ruststack::ask::{self, AskOptions};
+use ruststack::cli::{Cli, Command, SymbolsAction};
 use ruststack::eval;
 use ruststack::feedback;
 use ruststack::fetch::{self, FetchOptions, UreqTransport};
 use ruststack::index;
-use ruststack::install::{self, InstallOptions, Target};
+use ruststack::install::{self, InstallOptions, InstallReport, Target};
 use ruststack::lint;
+use ruststack::mcp;
 use ruststack::metrics::MetricsRecorder;
 use ruststack::new_skill;
 use ruststack::notice;
@@ -14,8 +16,10 @@ use ruststack::observability;
 use ruststack::project::Project;
 use ruststack::route;
 use ruststack::scan;
+use ruststack::schema;
 use ruststack::search;
 use ruststack::status;
+use ruststack::symbols;
 use ruststack::validate;
 use ruststack::verify;
 use ruststack::versions;
@@ -78,6 +82,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             allow_partial,
             report,
             prune,
+            jobs,
         } => {
             let options = FetchOptions {
                 sources: source.clone(),
@@ -86,6 +91,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 allow_partial: *allow_partial,
                 report: report.clone(),
                 prune: *prune,
+                jobs: *jobs,
             };
             let report = fetch::run(project, &options, &UreqTransport::default(), metrics)?;
             if cli.json {
@@ -141,7 +147,10 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             force,
             check,
             with_references,
+            references_for,
             with_cli,
+            global,
+            link,
             max_bundle_bytes,
         } => {
             let targets = Target::expand(target)?;
@@ -152,17 +161,50 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 check: *check,
                 with_references: *with_references,
                 with_cli: *with_cli,
+                references_for: references_for.clone(),
+                link: *link,
                 max_bundle_bytes: *max_bundle_bytes,
             };
-            let report = install::install(project, &options)?;
-            metrics.incr("files_written", report.written.len() as u64);
-            metrics.incr("conflicts", report.conflicts.len() as u64);
-            if cli.json {
-                emit_json(&report)?;
+            if *global {
+                let env = install::GlobalEnv::from_env()?;
+                let reports = install::install_global(project, &options, &env)?;
+                metrics.incr(
+                    "files_written",
+                    reports
+                        .iter()
+                        .map(|report| report.written.len() as u64)
+                        .sum(),
+                );
+                metrics.incr(
+                    "conflicts",
+                    reports
+                        .iter()
+                        .map(|report| report.conflicts.len() as u64)
+                        .sum(),
+                );
+                if cli.json {
+                    emit_json(&reports)?;
+                } else {
+                    for report in &reports {
+                        print!("{}", install::render_human(report));
+                    }
+                }
+                Ok(if reports.iter().all(InstallReport::ok) {
+                    0
+                } else {
+                    1
+                })
             } else {
-                print!("{}", install::render_human(&report));
+                let report = install::install(project, &options)?;
+                metrics.incr("files_written", report.written.len() as u64);
+                metrics.incr("conflicts", report.conflicts.len() as u64);
+                if cli.json {
+                    emit_json(&report)?;
+                } else {
+                    print!("{}", install::render_human(&report));
+                }
+                Ok(if report.ok() { 0 } else { 1 })
             }
-            Ok(if report.ok() { 0 } else { 1 })
         }
         Command::Status { fail_on_stale } => {
             let report = status::status(project)?;
@@ -234,19 +276,80 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             domain,
             source,
             limit,
+            context,
+            token_budget,
+            max_per_file,
+            semantic,
         } => {
             let options = search::SearchOptions {
                 query: query.clone(),
                 domain: domain.clone(),
                 source: source.clone(),
                 limit: *limit,
+                context: *context,
+                token_budget: *token_budget,
+                max_per_file: *max_per_file,
+                semantic: *semantic,
             };
             let report = search::run(project, &options)?;
             metrics.incr("hits", report.hits.len() as u64);
+            metrics.incr("tokens", report.estimated_tokens as u64);
             if cli.json {
                 emit_json(&report)?;
             } else {
                 print!("{}", search::render_human(&report));
+            }
+            Ok(0)
+        }
+        Command::Ask {
+            query,
+            domain,
+            source,
+            limit,
+            context,
+            token_budget,
+        } => {
+            let options = AskOptions {
+                domain: domain.clone(),
+                source: source.clone(),
+                limit: *limit,
+                context: *context,
+                token_budget: *token_budget,
+            };
+            let report = ask::run(project, query, &options)?;
+            metrics.incr("hits", report.hits.len() as u64);
+            metrics.incr("tokens", report.estimated_tokens as u64);
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", ask::render_human(&report));
+            }
+            Ok(0)
+        }
+        Command::Mcp => {
+            mcp::serve(project, std::io::stdin().lock(), std::io::stdout().lock())?;
+            Ok(0)
+        }
+        Command::Symbols { action } => {
+            match action {
+                SymbolsAction::Build => {
+                    let report = symbols::build(project)?;
+                    metrics.incr("symbols", report.items as u64);
+                    if cli.json {
+                        emit_json(&report)?;
+                    } else {
+                        print!("{}", symbols::render_build(&report));
+                    }
+                }
+                SymbolsAction::Query { symbol, limit } => {
+                    let report = symbols::query(project, symbol, *limit)?;
+                    metrics.incr("matches", report.matches.len() as u64);
+                    if cli.json {
+                        emit_json(&report)?;
+                    } else {
+                        print!("{}", symbols::render_query(&report));
+                    }
+                }
             }
             Ok(0)
         }
@@ -311,7 +414,19 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
     }
 }
 
+/// Emit a JSON report. Every CLI report carries a root `schema_version`:
+/// object reports get the field injected, and non-object reports (the metrics
+/// aggregate is an array) are wrapped as `{ "schema_version", "data" }`, so an
+/// empty result is versioned too.
 fn emit_json<T: serde::Serialize>(value: &T) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(value)?);
+    let json = serde_json::to_value(value)?;
+    let versioned = match json {
+        serde_json::Value::Object(mut fields) => {
+            fields.insert("schema_version".to_string(), schema::VERSION.into());
+            serde_json::Value::Object(fields)
+        }
+        data => serde_json::json!({ "schema_version": schema::VERSION, "data": data }),
+    };
+    println!("{}", serde_json::to_string_pretty(&versioned)?);
     Ok(())
 }

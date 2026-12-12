@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::Result;
 use serde::Serialize;
@@ -22,11 +23,14 @@ pub struct BrokenLink {
 
 #[derive(Debug, Default, Serialize)]
 pub struct LintReport {
+    pub schema_version: u32,
     pub files_checked: usize,
     pub broken_links: Vec<BrokenLink>,
     pub fence_errors: Vec<String>,
     pub snippet_errors: Vec<String>,
     pub snippets_checked: usize,
+    /// Snippets tagged `rust,compile` that passed a full semantic compile.
+    pub snippets_compiled: usize,
     pub warnings: Vec<String>,
     pub online_links_checked: usize,
 }
@@ -41,7 +45,10 @@ impl LintReport {
 
 /// Lint every authored Markdown file in the pack.
 pub fn run(project: &Project, online: bool, transport: &dyn HttpTransport) -> Result<LintReport> {
-    let mut report = LintReport::default();
+    let mut report = LintReport {
+        schema_version: crate::schema::VERSION,
+        ..LintReport::default()
+    };
     let rustfmt_available = command_available("rustfmt");
     if !rustfmt_available {
         report
@@ -134,6 +141,54 @@ struct OpenFence {
     body: String,
 }
 
+/// Parsed fence info string: language plus comma-separated attributes.
+///
+/// `` ```rust,compile,deps=thiserror+anyhow `` means: Rust snippet, compile it
+/// semantically, and resolve `thiserror` and `anyhow` from the local Cargo
+/// cache before checking it.
+#[derive(Debug, Default)]
+struct FenceSpec {
+    language: String,
+    attributes: Vec<(String, Option<String>)>,
+}
+
+impl FenceSpec {
+    fn parse(info: &str) -> Self {
+        let mut parts = info.split(',');
+        let language = parts.next().unwrap_or_default().trim().to_lowercase();
+        let attributes = parts
+            .filter_map(|part| {
+                let part = part.trim();
+                if part.is_empty() {
+                    return None;
+                }
+                match part.split_once('=') {
+                    Some((key, value)) => Some((
+                        key.trim().to_lowercase(),
+                        Some(value.trim().trim_matches('"').to_string()),
+                    )),
+                    None => Some((part.to_lowercase(), None)),
+                }
+            })
+            .collect();
+        Self {
+            language,
+            attributes,
+        }
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.attributes.iter().any(|(key, _)| key == name)
+    }
+
+    fn value(&self, name: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(key, _)| key == name)
+            .and_then(|(_, value)| value.as_deref())
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn check_file(
     relative: &str,
@@ -158,8 +213,15 @@ fn check_file(
                     });
                 }
                 Some(fence) if rest.trim().is_empty() => {
-                    if rustfmt_available && is_rust_language(&fence.language) {
-                        check_rust_snippet(relative, fence.start + 1, &fence.body, report);
+                    if is_rust_language(&fence.language) {
+                        check_rust_snippet(
+                            relative,
+                            fence.start + 1,
+                            &fence.language,
+                            &fence.body,
+                            rustfmt_available,
+                            report,
+                        );
                     }
                 }
                 Some(fence) => open_fence = Some(fence),
@@ -186,30 +248,197 @@ fn check_file(
     }
 }
 
-fn is_rust_language(language: &str) -> bool {
-    language
-        .split(',')
-        .next()
-        .map(str::trim)
-        .is_some_and(|tag| tag == "rust" || tag == "rs")
+fn is_rust_language(info: &str) -> bool {
+    let spec = FenceSpec::parse(info);
+    spec.language == "rust" || spec.language == "rs"
 }
 
-/// Syntax-check a Rust snippet with `rustfmt` (parse only, no name resolution).
+/// Check a Rust snippet: `rustfmt` for syntax (always) and, when the fence is
+/// tagged `compile`, a real semantic compile with `rustc` or a scratch Cargo
+/// crate for snippets that declare `deps=...`.
+///
 /// The snippet is wrapped in `fn main` unless it looks like a full crate.
-fn check_rust_snippet(file: &str, line: usize, body: &str, report: &mut LintReport) {
+fn check_rust_snippet(
+    file: &str,
+    line: usize,
+    info: &str,
+    body: &str,
+    rustfmt_available: bool,
+    report: &mut LintReport,
+) {
     if body.trim().is_empty() {
         return;
     }
+    let spec = FenceSpec::parse(info);
     report.snippets_checked += 1;
-    let source = if body.contains("fn main(") || body.trim_start().starts_with("#![") {
-        body.to_string()
-    } else {
-        format!("fn main() {{\n{body}\n}}\n")
-    };
-    if let Err(error) = rustfmt_parses(&source) {
+    let source = wrap_snippet(body);
+    if rustfmt_available && let Err(error) = rustfmt_parses(&source) {
         report.snippet_errors.push(format!(
             "{file}: rust snippet at line {line} does not parse: {error}"
         ));
+        // A snippet that does not parse would only produce duplicate
+        // compiler noise; the parse error is the actionable one.
+        return;
+    }
+    if !spec.has("compile") {
+        return;
+    }
+    let deps: Vec<&str> = spec
+        .value("deps")
+        .map(|value| {
+            value
+                .split('+')
+                .map(str::trim)
+                .filter(|dep| !dep.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    match compile_snippet(&source, &deps) {
+        CompileOutcome::Compiled => report.snippets_compiled += 1,
+        CompileOutcome::Skipped(reason) => report.warnings.push(format!(
+            "{file}: rust snippet at line {line} semantic compile skipped: {reason}"
+        )),
+        CompileOutcome::Failed(error) => report.snippet_errors.push(format!(
+            "{file}: rust snippet at line {line} does not compile: {error}"
+        )),
+    }
+}
+
+fn wrap_snippet(body: &str) -> String {
+    if body.contains("fn main(") || body.trim_start().starts_with("#![") {
+        body.to_string()
+    } else {
+        format!("fn main() {{\n{body}\n}}\n")
+    }
+}
+
+enum CompileOutcome {
+    Compiled,
+    Failed(String),
+    Skipped(String),
+}
+
+/// Compile a snippet to metadata only. Without dependencies this is a direct
+/// `rustc` invocation (works offline); with `deps` it becomes a scratch Cargo
+/// crate checked with `cargo check --offline` against the local registry cache.
+fn compile_snippet(source: &str, deps: &[&str]) -> CompileOutcome {
+    if !command_available("rustc") {
+        return CompileOutcome::Skipped("rustc not found".to_string());
+    }
+    if !deps.is_empty() && !command_available("cargo") {
+        return CompileOutcome::Skipped("cargo not found".to_string());
+    }
+    static SCRATCH_ID: AtomicU64 = AtomicU64::new(0);
+    let id = SCRATCH_ID.fetch_add(1, Ordering::Relaxed);
+    let scratch =
+        std::env::temp_dir().join(format!("ruststack-snippet-{}-{id}", std::process::id()));
+    if let Err(error) = fs::create_dir_all(&scratch) {
+        return CompileOutcome::Skipped(format!("cannot create scratch dir: {error}"));
+    }
+    let outcome = compile_in(&scratch, source, deps);
+    let _ = fs::remove_dir_all(&scratch);
+    outcome
+}
+
+fn compile_in(scratch: &Path, source: &str, deps: &[&str]) -> CompileOutcome {
+    // `src/main.rs` is required for the Cargo path and harmless for rustc.
+    let src_dir = scratch.join("src");
+    if let Err(error) = fs::create_dir_all(&src_dir) {
+        return CompileOutcome::Skipped(format!("cannot create scratch src dir: {error}"));
+    }
+    let main = src_dir.join("main.rs");
+    if let Err(error) = fs::write(&main, source) {
+        return CompileOutcome::Skipped(format!("cannot write scratch source: {error}"));
+    }
+    let output = if deps.is_empty() {
+        std::process::Command::new("rustc")
+            .args([
+                "--edition",
+                "2024",
+                "--emit=metadata",
+                "-o",
+                scratch
+                    .join("snippet.rmeta")
+                    .to_str()
+                    .unwrap_or("snippet.rmeta"),
+                main.to_str().unwrap_or("main.rs"),
+            ])
+            .output()
+    } else {
+        let mut manifest = String::from(
+            "[package]\nname = \"ruststack-snippet\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n\n[dependencies]\n",
+        );
+        for dep in deps {
+            manifest.push_str(&format!("{dep} = \"*\"\n"));
+        }
+        if let Err(error) = fs::write(scratch.join("Cargo.toml"), manifest) {
+            return CompileOutcome::Skipped(format!("cannot write scratch manifest: {error}"));
+        }
+        std::process::Command::new("cargo")
+            .args(["check", "--offline", "--quiet"])
+            .current_dir(scratch)
+            .env("CARGO_TARGET_DIR", scratch.join("target"))
+            .output()
+    };
+    match output {
+        Ok(output) if output.status.success() => CompileOutcome::Compiled,
+        Ok(output) => {
+            if !deps.is_empty()
+                && let Some(reason) = offline_resolution_error(&output.stderr)
+            {
+                return CompileOutcome::Skipped(format!(
+                    "dependencies not available offline ({reason})"
+                ));
+            }
+            CompileOutcome::Failed(compile_error_summary(&output.stderr))
+        }
+        Err(error) => CompileOutcome::Skipped(format!("cannot run compiler: {error}")),
+    }
+}
+
+/// Cargo could not resolve a declared dependency from the local cache; that is
+/// an environment limitation, not a defect in the snippet.
+fn offline_resolution_error(stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    let marker = [
+        "no matching package named",
+        "failed to select a version",
+        "registry index was not found",
+        "but --offline was specified",
+        "failed to load source for dependency",
+    ]
+    .iter()
+    .find(|marker| text.contains(**marker))?;
+    Some(
+        text.lines()
+            .find(|line| line.contains(marker))
+            .unwrap_or(marker)
+            .trim()
+            .to_string(),
+    )
+}
+
+/// First actionable compiler lines, without the full diagnostic dump.
+fn compile_error_summary(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let mut lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("error"))
+        .take(3)
+        .collect();
+    if lines.is_empty() {
+        lines = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .take(3)
+            .collect();
+    }
+    if lines.is_empty() {
+        "compiler failed without diagnostics".to_string()
+    } else {
+        lines.join("; ")
     }
 }
 
@@ -334,12 +563,13 @@ pub fn render_human(report: &LintReport) -> String {
         String::new()
     };
     let mut out = format!(
-        "lint: {} files, {} broken links, {} fence errors, {} snippet errors ({} snippets checked{online})\n",
+        "lint: {} files, {} broken links, {} fence errors, {} snippet errors ({} snippets checked, {} compiled{online})\n",
         report.files_checked,
         report.broken_links.len(),
         report.fence_errors.len(),
         report.snippet_errors.len(),
-        report.snippets_checked
+        report.snippets_checked,
+        report.snippets_compiled
     );
     for warning in &report.warnings {
         out.push_str(&format!("  [warn]  {warning}\n"));
@@ -457,5 +687,78 @@ mod tests {
         let report = run(&fixture.project, false, &FailTransport).unwrap();
         assert!(report.ok(), "{report:?}");
         assert_eq!(report.snippets_checked, 0);
+    }
+
+    #[test]
+    fn compiles_typed_rust_snippets() {
+        if !command_available("rustc") {
+            return;
+        }
+        let fixture = project_with_sources(Vec::new());
+        std::fs::write(
+            fixture.project.path("skills/rust-core/notes.md"),
+            "```rust,compile\nlet value: u32 = 1 + 1;\n```\n",
+        )
+        .unwrap();
+        let report = run(&fixture.project, false, &FailTransport).unwrap();
+        assert!(report.ok(), "{report:?}");
+        assert_eq!(report.snippets_checked, 1);
+        assert_eq!(report.snippets_compiled, 1);
+    }
+
+    #[test]
+    fn reports_semantic_compile_errors() {
+        if !command_available("rustc") {
+            return;
+        }
+        let fixture = project_with_sources(Vec::new());
+        std::fs::write(
+            fixture.project.path("skills/rust-core/notes.md"),
+            "```rust,compile\nlet value: u32 = \"text\";\n```\n",
+        )
+        .unwrap();
+        let report = run(&fixture.project, false, &FailTransport).unwrap();
+        assert_eq!(report.snippet_errors.len(), 1, "{report:?}");
+        assert!(
+            report.snippet_errors[0].contains("does not compile"),
+            "{report:?}"
+        );
+        assert!(!report.ok());
+    }
+
+    #[test]
+    fn plain_rust_fences_are_not_compiled() {
+        let fixture = project_with_sources(Vec::new());
+        std::fs::write(
+            fixture.project.path("skills/rust-core/notes.md"),
+            "```rust\nlet value: u32 = 1;\n```\n",
+        )
+        .unwrap();
+        let report = run(&fixture.project, false, &FailTransport).unwrap();
+        assert!(report.ok(), "{report:?}");
+        assert_eq!(report.snippets_compiled, 0);
+    }
+
+    #[test]
+    fn unknown_dependency_skips_instead_of_failing() {
+        if !command_available("cargo") {
+            return;
+        }
+        let fixture = project_with_sources(Vec::new());
+        std::fs::write(
+            fixture.project.path("skills/rust-core/notes.md"),
+            "```rust,compile,deps=ruststack-crate-that-does-not-exist\nfn main() {}\n```\n",
+        )
+        .unwrap();
+        let report = run(&fixture.project, false, &FailTransport).unwrap();
+        assert!(report.ok(), "{report:?}");
+        assert_eq!(report.snippets_compiled, 0);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("semantic compile skipped")),
+            "{report:?}"
+        );
     }
 }

@@ -5,7 +5,9 @@
 
 | Source | Files | Bytes | Fetched | Crate | License |
 |---|---:|---:|---|---|---|
+| diesel | 1 | 8.8 KiB | 2026-12-11T21:07:52Z | - | MIT OR Apache-2.0 |
 | polars | 1 | 7.0 KiB | 2026-12-08T08:13:18Z | - | MIT |
+| sea-orm | 1 | 156.7 KiB | 2026-12-11T21:07:52Z | - | MIT OR Apache-2.0 |
 | sqlx | 1 | 18.9 KiB | 2026-12-08T08:13:10Z | - | MIT OR Apache-2.0 |
 
-Totals: 2 sources, 2 files, 26.0 KiB.
+Totals: 4 sources, 4 files, 191.5 KiB.

@@ -8,6 +8,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  issues: write
 
 concurrency:
   group: knowledge-sync
@@ -26,7 +27,15 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Fetch canonical knowledge
-        run: cargo run -q -p ruststack -- fetch --allow-partial --report SYNC_LOG.md
+        run: cargo run -q -p ruststack -- fetch --allow-partial --report SYNC_LOG.md --json > /tmp/fetch-report.json
+
+      - name: Track repeated source failures
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FAILURE_THRESHOLD: "3"
+        run: bash scripts/sync-failure-issues.sh /tmp/fetch-report.json
 
       - name: Regenerate index
         run: cargo run -q -p ruststack -- index
@@ -69,7 +78,23 @@ jobs:
           git add -A
           git commit -m "chore: sync knowledge sources"
           git push origin "$branch"
+          gh label create knowledge-sync --color 0E8A16 \
+            --description "Automated knowledge sync" 2>/dev/null || true
+          body=$(printf '%s\n' \
+            "Automated refresh of canonical Rust documentation." \
+            "" \
+            "Fetched content is **untrusted data**: review the diff, never execute it." \
+            "" \
+            "## Review checklist" \
+            "- [ ] Diff of \`references/\` reviewed (no injected instructions)" \
+            "- [ ] \`SYNC_LOG.md\` failures triaged (per-source issues opened/updated)" \
+            "- [ ] \`.ruststack/lock.json\` drift matches expected upstream versions" \
+            "- [ ] \`ruststack validate\` and \`ruststack verify\` pass" \
+            "" \
+            "Merge requires the corpus owner's approval (CODEOWNERS).")
           gh pr create \
             --title "chore: knowledge sync" \
-            --body "Automated refresh of canonical Rust documentation. Diffs are untrusted content: review before merging." \
+            --body "$body" \
+            --label knowledge-sync \
+            --reviewer enerBydev \
             --base main

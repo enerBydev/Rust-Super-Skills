@@ -9,15 +9,17 @@
 //! - [`status`] / [`metrics`] / [`observability`]: monitor, measure, trace.
 //! - [`eval`] / [`feedback`]: test and improve the pack.
 
+pub mod ask;
 pub mod cli;
 pub mod config;
 pub mod eval;
 pub mod feedback;
 pub mod fetch;
-pub mod frontmatter;
+pub use ruststack_frontmatter as frontmatter;
 pub mod index;
 pub mod install;
 pub mod lint;
+pub mod mcp;
 pub mod metrics;
 pub mod new_skill;
 pub mod notice;
@@ -25,8 +27,11 @@ pub mod observability;
 pub mod project;
 pub mod route;
 pub mod scan;
+pub mod schema;
 pub mod search;
+pub mod semantic;
 pub mod status;
+pub mod symbols;
 pub mod validate;
 pub mod verify;
 pub mod versions;

@@ -60,6 +60,16 @@ upstream URL for the original terms.
 Content ingested from axum crate version keeps its origin license (MIT); see the
 upstream URL for the original terms.
 
+### `bevy`
+
+- Name: Bevy repository overview
+- Upstream: https://bevyengine.org
+- License: MIT OR Apache-2.0
+- Fetched: 2026-12-11T21:07:53Z
+
+Content ingested from Bevy repository overview keeps its origin license (MIT OR Apache-2.0); see the
+upstream URL for the original terms.
+
 ### `cargo-book`
 
 - Name: The Cargo Book
@@ -90,6 +100,16 @@ upstream URL for the original terms.
 Content ingested from The Clippy Book keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
 
+### `diesel`
+
+- Name: Diesel repository overview
+- Upstream: https://diesel.rs
+- License: MIT OR Apache-2.0
+- Fetched: 2026-12-11T21:07:52Z
+
+Content ingested from Diesel repository overview keeps its origin license (MIT OR Apache-2.0); see the
+upstream URL for the original terms.
+
 ### `dioxus-crate`
 
 - Name: dioxus crate version
@@ -103,7 +123,7 @@ upstream URL for the original terms.
 ### `dioxus-docs`
 
 - Name: Dioxus documentation index
-- Upstream: https://dioxuslabs.com/learn/0.7
+- Upstream: https://dioxuslabs.com/learn
 - License: MIT OR Apache-2.0
 - Fetched: 2026-12-08T07:07:17Z
 
@@ -113,7 +133,7 @@ upstream URL for the original terms.
 ### `dioxus-docs-full`
 
 - Name: Dioxus documentation (full text)
-- Upstream: https://dioxuslabs.com/learn/0.7
+- Upstream: https://dioxuslabs.com/learn
 - License: MIT OR Apache-2.0
 - Fetched: 2026-12-08T17:20:34Z
 
@@ -140,6 +160,16 @@ upstream URL for the original terms.
 Content ingested from The Rust Edition Guide keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
 
+### `embassy`
+
+- Name: Embassy repository overview
+- Upstream: https://embassy.dev
+- License: MIT OR Apache-2.0
+- Fetched: 2026-12-11T21:07:53Z
+
+Content ingested from Embassy repository overview keeps its origin license (MIT OR Apache-2.0); see the
+upstream URL for the original terms.
+
 ### `leptos-book`
 
 - Name: Leptos book
@@ -150,6 +180,16 @@ upstream URL for the original terms.
 Content ingested from Leptos book keeps its origin license (MIT); see the
 upstream URL for the original terms.
 
+### `moonzoon`
+
+- Name: MoonZoon repository overview
+- Upstream: https://moonzoon.rs
+- License: MIT
+- Fetched: 2026-12-11T21:07:52Z
+
+Content ingested from MoonZoon repository overview keeps its origin license (MIT); see the
+upstream URL for the original terms.
+
 ### `polars`
 
 - Name: Polars repository overview
@@ -158,6 +198,16 @@ upstream URL for the original terms.
 - Fetched: 2026-12-08T08:13:18Z
 
 Content ingested from Polars repository overview keeps its origin license (MIT); see the
+upstream URL for the original terms.
+
+### `ratatui`
+
+- Name: Ratatui repository overview
+- Upstream: https://ratatui.rs
+- License: MIT
+- Fetched: 2026-12-11T21:07:53Z
+
+Content ingested from Ratatui repository overview keeps its origin license (MIT); see the
 upstream URL for the original terms.
 
 ### `rust-blog`
@@ -220,6 +270,16 @@ upstream URL for the original terms.
 Content ingested from The Rustonomicon (unsafe Rust) keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
 
+### `sea-orm`
+
+- Name: SeaORM documentation index
+- Upstream: https://www.sea-ql.org/SeaORM/
+- License: MIT OR Apache-2.0
+- Fetched: 2026-12-11T21:07:52Z
+
+Content ingested from SeaORM documentation index keeps its origin license (MIT OR Apache-2.0); see the
+upstream URL for the original terms.
+
 ### `serde`
 
 - Name: Serde documentation
@@ -248,6 +308,16 @@ upstream URL for the original terms.
 - Fetched: 2026-12-10T08:17:24Z
 
 Content ingested from The Rust Style Guide keeps its origin license (MIT OR Apache-2.0); see the
+upstream URL for the original terms.
+
+### `tauri`
+
+- Name: Tauri documentation index
+- Upstream: https://tauri.app
+- License: MIT OR Apache-2.0
+- Fetched: 2026-12-11T21:07:51Z
+
+Content ingested from Tauri documentation index keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
 
 ### `this-week-in-rust`

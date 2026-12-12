@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Local quality gate: the exact checks CI runs.
+# Local quality gate: the CI checks that can run in one local checkout.
+# Supply-chain checks (cargo deny/audit) and the multi-OS matrix stay in CI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -11,6 +12,17 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 echo "== test =="
 cargo test --workspace
+
+echo "== probe harness =="
+scripts/probe-agents.sh --self-test
+
+echo "== coverage =="
+if cargo llvm-cov --version >/dev/null 2>&1; then
+    cargo llvm-cov --workspace --fail-under-lines 80 --summary-only
+else
+    echo "warning: cargo-llvm-cov is not installed; skipping the 80% coverage gate" >&2
+    echo "         install it with: cargo install cargo-llvm-cov --locked" >&2
+fi
 
 echo "== validate =="
 cargo run -q -p ruststack -- validate

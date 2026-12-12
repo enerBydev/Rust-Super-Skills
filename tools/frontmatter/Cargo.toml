@@ -1,0 +1,10 @@
+[package]
+name = "ruststack-frontmatter"
+description = "Minimal no_std frontmatter parser for Rust-Super-Skills documents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

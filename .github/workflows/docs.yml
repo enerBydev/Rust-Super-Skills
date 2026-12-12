@@ -1,0 +1,89 @@
+name: docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/public
+      - docs/public/**
+      - scripts/stage-docs-site.sh
+      - .github/workflows/docs.yml
+  pull_request:
+    paths:
+      - docs/public
+      - docs/public/**
+      - scripts/stage-docs-site.sh
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+
+# Pages deployment needs pages: write and id-token: write; the build job only
+# reads the repository.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # actions/checkout leaves submodules empty: fetch only the public docs
+      # repository (same policy as ci.yml; the internal docs repository is
+      # private and public CI has no credentials for it).
+      - name: Initialize public docs submodule
+        run: git submodule update --init docs/public
+
+      # Offline link and code-fence check of the docs Markdown. External links
+      # are checked weekly by the link-check workflow.
+      - name: Lint public docs
+        run: cargo run -q -p ruststack -- lint
+
+      - name: Configure Pages
+        if: github.event_name != 'pull_request'
+        id: pages
+        uses: actions/configure-pages@v5
+
+      # docs/public is plain Markdown owned by another repository, so the
+      # Jekyll config is generated here instead of being committed there.
+      # Stage under target/ (git-ignored) because the Jekyll action is a
+      # Docker action and only sees paths inside the workspace.
+      - name: Stage the site
+        env:
+          BASEURL: ${{ steps.pages.outputs.base_path }}
+        run: scripts/stage-docs-site.sh target/docs-site
+
+      - name: Build with Jekyll
+        uses: actions/jekyll-build-pages@v1
+        with:
+          source: ./target/docs-site
+          destination: ./_site
+
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./_site
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

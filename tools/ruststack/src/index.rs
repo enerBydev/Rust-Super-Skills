@@ -46,6 +46,24 @@ struct Rendered {
     report: IndexReport,
 }
 
+/// Manifests for a domain-filtered bundle (`install --references-for`).
+pub struct BundleManifests {
+    pub index: String,
+    pub llms: String,
+    pub summaries: BTreeMap<String, String>,
+}
+
+/// Render `INDEX.md`, `llms.txt` and per-domain summaries restricted to
+/// `domains`, so a filtered install never links to absent snapshots.
+pub fn render_filtered(project: &Project, domains: &BTreeSet<String>) -> Result<BundleManifests> {
+    let rendered = render_with(project, Some(domains))?;
+    Ok(BundleManifests {
+        index: rendered.index,
+        llms: rendered.llms,
+        summaries: rendered.summaries,
+    })
+}
+
 /// Regenerate `references/INDEX.md`, `references/llms.txt` and the per-domain
 /// `references/<domain>/SUMMARY.md` files, removing summaries for domains
 /// that no longer have sources.
@@ -128,6 +146,10 @@ fn stale_summaries(references: &Path, current: &BTreeMap<String, String>) -> Res
 }
 
 fn render(project: &Project) -> Result<Rendered> {
+    render_with(project, None)
+}
+
+fn render_with(project: &Project, domains_filter: Option<&BTreeSet<String>>) -> Result<Rendered> {
     let lock = LockFile::load(&project.lock_path())?;
     let references = project.references_dir();
     let mut rows: Vec<Row> = Vec::new();
@@ -144,6 +166,9 @@ fn render(project: &Project) -> Result<Rendered> {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            if domains_filter.is_some_and(|filter| !filter.contains(&domain)) {
+                continue;
+            }
             let mut source_dirs: Vec<_> = fs::read_dir(&domain_dir)?
                 .filter_map(Result::ok)
                 .map(|entry| entry.path())
@@ -184,7 +209,9 @@ fn render(project: &Project) -> Result<Rendered> {
         .sources
         .iter()
         .filter(|source| {
-            source.enabled && !present.contains(&(source.domain.clone(), source.id.clone()))
+            source.enabled
+                && domains_filter.is_none_or(|filter| filter.contains(&source.domain))
+                && !present.contains(&(source.domain.clone(), source.id.clone()))
         })
         .map(|source| source.id.clone())
         .collect();
@@ -388,6 +415,9 @@ mod tests {
                     files: 1,
                     bytes: 5,
                     crate_version: None,
+                    etag: None,
+                    last_modified: None,
+                    url: None,
                 },
             )]
             .into_iter()
@@ -430,6 +460,9 @@ mod tests {
             files: 1,
             bytes: 5,
             crate_version: crate_version.map(str::to_string),
+            etag: None,
+            last_modified: None,
+            url: None,
         };
         let lock = LockFile {
             version: 1,

@@ -42,3 +42,51 @@ id = "tooling-clippy-miri"
 prompt = "Set up clippy, nextest and miri in CI for my workspace"
 skill = "rust-tooling"
 expect_triggers = ["clippy", "miri"]
+
+[[case]]
+id = "rust-macros-routing"
+prompt = "Write a derive macro that generates a builder and reports errors with spans"
+skill = "rust-macros"
+expect_triggers = ["derive", "proc macro"]
+
+[[case]]
+id = "rust-performance-routing"
+prompt = "My service has high p99 latency; profile it and cut allocations in the hot path"
+skill = "rust-performance"
+expect_triggers = ["performance", "allocation"]
+
+[[case]]
+id = "rust-ffi-routing"
+prompt = "Expose a Rust parser to C with a safe wrapper and a matching free function"
+skill = "rust-ffi"
+expect_triggers = ["ffi", "extern"]
+
+[[case]]
+id = "rust-security-routing"
+prompt = "Review JWT authentication and SQL queries for injection in my axum API"
+skill = "rust-security"
+expect_triggers = ["jwt", "sql injection"]
+
+[[case]]
+id = "rust-games-routing"
+prompt = "My Bevy entities move faster on a high-refresh monitor"
+skill = "rust-games"
+expect_triggers = ["bevy", "game loop"]
+
+[[case]]
+id = "rust-embedded-routing"
+prompt = "Blink an LED on an nRF board with Embassy without blocking the executor"
+skill = "rust-embedded"
+expect_triggers = ["embassy", "embedded"]
+
+[[case]]
+id = "rust-ml-routing"
+prompt = "Prepare Polars features and serve model inference with bounded batching"
+skill = "rust-ml"
+expect_triggers = ["machine learning", "tensor"]
+
+[[case]]
+id = "rust-blockchain-routing"
+prompt = "Verify a signed transfer transaction and prevent replay"
+skill = "rust-blockchain"
+expect_triggers = ["blockchain", "transaction"]

@@ -35,6 +35,10 @@ pub fn project_with_sources(sources: Vec<Source>) -> Fixture {
     .unwrap();
     fs::create_dir_all(root.join("adapters/cursor")).unwrap();
     fs::create_dir_all(root.join("adapters/copilot")).unwrap();
+    fs::create_dir_all(root.join("adapters/zed")).unwrap();
+    fs::create_dir_all(root.join("adapters/windsurf")).unwrap();
+    fs::create_dir_all(root.join("adapters/continue")).unwrap();
+    fs::create_dir_all(root.join("adapters/aider")).unwrap();
     fs::create_dir_all(root.join("adapters/commands")).unwrap();
     fs::write(root.join("adapters/AGENTS.md"), "# Rust Super Skills\n").unwrap();
     fs::write(root.join("adapters/CLAUDE.md"), "# Rust Super Skills\n").unwrap();
@@ -46,6 +50,22 @@ pub fn project_with_sources(sources: Vec<Source>) -> Fixture {
     .unwrap();
     fs::write(
         root.join("adapters/copilot/copilot-instructions.md"),
+        "# Rust Super Skills\n",
+    )
+    .unwrap();
+    fs::write(root.join("adapters/zed/rules.md"), "# Rust Super Skills\n").unwrap();
+    fs::write(
+        root.join("adapters/windsurf/rust-super-skills.md"),
+        "---\ntrigger: always_on\n---\n# Rust Super Skills\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("adapters/continue/rust-super-skills.md"),
+        "---\nname: Rust Super Skills\nalwaysApply: true\n---\n# Rust Super Skills\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("adapters/aider/CONVENTIONS.md"),
         "# Rust Super Skills\n",
     )
     .unwrap();
@@ -92,6 +112,7 @@ pub fn http_source(id: &str) -> Source {
         fetch: FetchSpec::Http {
             url: "https://example.com/x.md".to_string(),
             dest: "x.md".to_string(),
+            version_from: None,
         },
     }
 }
