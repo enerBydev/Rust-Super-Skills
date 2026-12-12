@@ -48,6 +48,36 @@ fn validates_the_real_pack() {
 }
 
 #[test]
+fn real_adapters_activate_the_router_before_rust_work() {
+    let root = workspace_root();
+    let adapters = [
+        "adapters/AGENTS.md",
+        "adapters/CLAUDE.md",
+        "adapters/GEMINI.md",
+        "adapters/cursor/rust-super-skills.mdc",
+        "adapters/copilot/copilot-instructions.md",
+        "adapters/zed/rules.md",
+        "adapters/windsurf/rust-super-skills.md",
+        "adapters/continue/rust-super-skills.md",
+        "adapters/aider/CONVENTIONS.md",
+    ];
+    for relative in adapters {
+        let text = std::fs::read_to_string(root.join(relative)).unwrap();
+        let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            normalized.contains("Before designing or writing Rust code"),
+            "{relative} must activate or read the router before Rust design and code"
+        );
+        assert!(
+            !normalized.contains(
+                "`rust-core`, `rust-async`, `rust-web`, `dioxus`, `rust-data`, `rust-tooling`"
+            ),
+            "{relative} must use the router table instead of the legacy six-domain list"
+        );
+    }
+}
+
+#[test]
 fn status_json_is_machine_readable() {
     let root = workspace_root();
     let output = run(&root, &["--json", "status"]);
