@@ -19,7 +19,7 @@ sha2 = "0.10"
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ureq = "2"
+ureq = "3"
 walkdir = "2"
 
 [dev-dependencies]
