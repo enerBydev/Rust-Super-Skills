@@ -12,16 +12,19 @@ FROM rust:1.88-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY tools/ruststack/Cargo.toml tools/ruststack/Cargo.toml
-# Compile dependencies behind a dummy crate first, then the real sources, so
-# source edits only rebuild the `ruststack` crate.
-RUN mkdir -p tools/ruststack/src tools/ruststack/benches \
+COPY tools/frontmatter/Cargo.toml tools/frontmatter/Cargo.toml
+# Compile dependencies behind dummy crates first, then the real sources, so
+# source edits only rebuild the workspace crates.
+RUN mkdir -p tools/ruststack/src tools/ruststack/benches tools/frontmatter/src \
  && printf 'fn main() {}\n' > tools/ruststack/src/main.rs \
  && printf '\n' > tools/ruststack/src/lib.rs \
  && printf 'fn main() {}\n' > tools/ruststack/benches/core.rs \
+ && printf '\n' > tools/frontmatter/src/lib.rs \
  && cargo build --release -p ruststack \
- && rm -rf tools/ruststack/src
+ && rm -rf tools/ruststack/src tools/frontmatter/src
 COPY tools/ruststack/src tools/ruststack/src
 COPY tools/ruststack/benches tools/ruststack/benches
+COPY tools/frontmatter/src tools/frontmatter/src
 RUN cargo build --release -p ruststack
 
 FROM rust:1.88-bookworm AS dev

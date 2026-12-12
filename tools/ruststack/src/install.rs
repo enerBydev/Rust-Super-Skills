@@ -1118,6 +1118,12 @@ mod tests {
         }
     }
 
+    /// Adapter content mixes the platform separator with the `/` used in pack
+    /// paths, so normalize both sides before comparing.
+    fn slashed(text: &str) -> String {
+        text.replace('\\', "/")
+    }
+
     #[test]
     fn expands_all_and_deduplicates() {
         let targets = Target::expand(&["all".to_string(), "claude".to_string()]).unwrap();
@@ -1727,27 +1733,29 @@ mod tests {
 
         let claude_root = home.path().join(".claude");
         let claude = fs::read_to_string(claude_root.join("CLAUDE.md")).unwrap();
+        let claude_root = slashed(&claude_root.display().to_string());
         assert!(
-            claude.contains(&format!("{}/skills/", claude_root.display())),
+            slashed(&claude).contains(&format!("{claude_root}/skills/")),
             "{claude}"
         );
         assert!(
-            claude.contains(&format!("{}/.rust-super-skills/", claude_root.display())),
+            slashed(&claude).contains(&format!("{claude_root}/.rust-super-skills/")),
             "{claude}"
         );
         assert!(
-            claude.contains(&format!("{}/references/", claude_root.display())),
+            slashed(&claude).contains(&format!("{claude_root}/references/")),
             "{claude}"
         );
 
         let opencode_root = home.path().join(".config/opencode");
         let agents = fs::read_to_string(opencode_root.join("AGENTS.md")).unwrap();
+        let opencode_root = slashed(&opencode_root.display().to_string());
         assert!(
-            agents.contains(&format!("{}/skills/", opencode_root.display())),
+            slashed(&agents).contains(&format!("{opencode_root}/skills/")),
             "{agents}"
         );
         assert!(
-            agents.contains(&format!("{}/.rust-super-skills/", opencode_root.display())),
+            slashed(&agents).contains(&format!("{opencode_root}/.rust-super-skills/")),
             "{agents}"
         );
     }
