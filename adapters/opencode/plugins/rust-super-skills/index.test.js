@@ -12,7 +12,7 @@ function fixture(overrides = {}) {
   return {
     catalog: [router, domainA, domainB],
     files: {
-      [router.path]: "---\nrelated: [domain-a, domain-b]\n---\n",
+      [router.path]: "---\ntriggers: [rust, tokio]\nrelated: [domain-a, domain-b]\n---\n",
       [domainA.path]: "---\ntriggers: [tokio, channel, server function, auth]\n---\n",
       [domainB.path]: "---\ntriggers: [axum, server function, auth]\n---\n",
     },
@@ -78,9 +78,9 @@ test("attaches the router and highest-scoring domain from installed metadata", a
   assert.equal(result.text, "RuSt ToKiO channel")
 })
 
-test("counts distinct triggers and breaks ties in router related order", async () => {
+test("counts distinct triggers and attaches no domain on a tie", async () => {
   const files = {
-    [router.path]: "---\nrelated: [domain-b, domain-a]\n---\n",
+    [router.path]: "---\ntriggers: [rust]\nrelated: [domain-b, domain-a]\n---\n",
     [domainA.path]: "---\ntriggers: [tokio, tokio]\n---\n",
     [domainB.path]: "---\ntriggers: [tokio, channel]\n---\n",
   }
@@ -89,16 +89,43 @@ test("counts distinct triggers and breaks ties in router related order", async (
 
   files[domainA.path] = "---\ntriggers: [server function]\n---\n"
   files[domainB.path] = "---\ntriggers: [server function]\n---\n"
-  const tied = await prompt("Rust server functions", { files })
-  assert.deepEqual(ids(tied), ["rust-super-skills", "domain-b"])
+  const tied = await prompt("Rust server function", { files })
+  assert.deepEqual(ids(tied), ["rust-super-skills"])
 })
 
-test("uses word boundaries and attaches only the router without a domain score", async () => {
-  const noMatch = await prompt("Rust author")
-  assert.deepEqual(ids(noMatch), ["rust-super-skills"])
+test("derives the Rust gate from router triggers with a minimal fallback", async () => {
+  const files = {
+    [router.path]: "---\ntriggers: [rust, borrow checker, bevy]\nrelated: [domain-a]\n---\n",
+    [domainA.path]: "---\ntriggers: [borrow checker]\n---\n",
+  }
+  const gated = await prompt("Fix the borrow checker error", { files })
+  assert.deepEqual(ids(gated), ["rust-super-skills", "domain-a"])
 
-  const noGate = await prompt("server functions")
-  assert.deepEqual(ids(noGate), [])
+  const noRouterTriggers = {
+    ...files,
+    [router.path]: "---\nrelated: [domain-a]\n---\n",
+  }
+  const fallback = await prompt("Rust borrow checker", { files: noRouterTriggers })
+  assert.deepEqual(ids(fallback), ["rust-super-skills", "domain-a"])
+
+  const noFallback = await prompt("borrow checker", { files: noRouterTriggers })
+  assert.deepEqual(ids(noFallback), [])
+})
+
+test("matches whole words exactly and ignores generic single-word triggers", async () => {
+  const files = {
+    [router.path]: "---\ntriggers: [rust, http]\nrelated: [domain-a, domain-b]\n---\n",
+    [domainA.path]: "---\ntriggers: [Send, channel]\n---\n",
+    [domainB.path]: "---\ntriggers: [json]\n---\n",
+  }
+  const notHttp = await prompt("https request", { files })
+  assert.deepEqual(ids(notHttp), [])
+
+  const plural = await prompt("Rust https channels", { files })
+  assert.deepEqual(ids(plural), ["rust-super-skills"])
+
+  const generic = await prompt("Rust send json request", { files })
+  assert.deepEqual(ids(generic), ["rust-super-skills"])
 })
 
 test("respects an existing domain and never duplicates attachments", async () => {
@@ -111,6 +138,27 @@ test("respects an existing domain and never duplicates attachments", async () =>
     skills: [{ id: "rust-super-skills" }, { id: "domain-a" }],
   })
   assert.deepEqual(ids(loaded), ["rust-super-skills", "domain-a"])
+})
+
+test("leaves non-array skills untouched and creates attachments when absent", async () => {
+  const nonArray = await prompt("Rust tokio", { skills: {} })
+  assert.deepEqual(nonArray.skills, {})
+  assert.equal(nonArray.text, "Rust tokio")
+
+  const absent = await prompt("Rust tokio")
+  assert.deepEqual(ids(absent), ["rust-super-skills", "domain-a"])
+  assert.equal(absent.text, "Rust tokio")
+})
+
+test("parses CRLF frontmatter and quoted list values", async () => {
+  const files = {
+    [router.path]:
+      '---\r\ntriggers: ["rust", "tokio"]\r\nrelated: ["domain-a"]\r\n---\r\n',
+    [domainA.path]: "---\r\ntriggers: ['tokio', 'channel']\r\n---\r\n",
+  }
+  const result = await prompt("Rust tokio", { files })
+  assert.deepEqual(ids(result), ["rust-super-skills", "domain-a"])
+  assert.equal(result.text, "Rust tokio")
 })
 
 test("metadata read failures degrade to router only", async () => {
