@@ -1077,7 +1077,7 @@ fn mcp_serves_initialize_tools_and_search_over_stdio() {
         .collect();
     assert_eq!(responses.len(), 4, "{stdout}");
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "ruststack");
-    assert_eq!(responses[1]["result"]["tools"].as_array().unwrap().len(), 3);
+    assert_eq!(responses[1]["result"]["tools"].as_array().unwrap().len(), 6);
     let search: serde_json::Value = serde_json::from_str(
         responses[2]["result"]["content"][0]["text"]
             .as_str()
@@ -1086,4 +1086,92 @@ fn mcp_serves_initialize_tools_and_search_over_stdio() {
     .unwrap();
     assert_eq!(search["hits"].as_array().unwrap().len(), 1);
     assert_eq!(responses[3]["result"]["isError"], false);
+}
+
+#[test]
+fn mcp_serves_skill_tools_and_resources_over_stdio() {
+    let pack = test_pack();
+    std::fs::create_dir_all(pack.path().join("skills/rust-core")).unwrap();
+    std::fs::write(
+        pack.path().join("skills/rust-core/SKILL.md"),
+        "---\nname: rust-core\ndescription: core skill\ndomain: core\ntriggers: [rust, borrow checker]\n---\n# Core\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(pack.path().join("references/core/demo")).unwrap();
+    std::fs::write(pack.path().join("references/core/demo/doc.md"), "signal\n").unwrap();
+
+    let input = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"list_skills\",\"arguments\":{}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_skill\",\"arguments\":{\"name\":\"rust-core\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"get_skill\",\"arguments\":{\"name\":\"../etc/passwd\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"route_and_load\",\"arguments\":{\"query\":\"borrow checker\",\"max_skills\":1,\"token_budget\":8}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"resources/list\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"resources/read\",\"params\":{\"uri\":\"skill://rust-core/SKILL.md\"}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"resources/read\",\"params\":{\"uri\":\"skill://../etc/passwd/SKILL.md\"}}\n"
+    );
+    let output = run_with_stdin(pack.path(), &["mcp"], input);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let responses: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(responses.len(), 8, "{stdout}");
+    assert!(responses[0]["result"]["capabilities"]["resources"].is_object());
+
+    let listed: serde_json::Value = serde_json::from_str(
+        responses[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        listed["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|skill| skill["name"] == "rust-core" && skill["domain"] == "core")
+    );
+
+    let skill: serde_json::Value = serde_json::from_str(
+        responses[2]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let expected = std::fs::read_to_string(pack.path().join("skills/rust-core/SKILL.md")).unwrap();
+    assert_eq!(skill["content"], expected);
+    assert!(
+        skill["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|path| path == "references/core/demo")
+    );
+
+    assert_eq!(responses[3]["error"]["code"], -32602);
+
+    let loaded: serde_json::Value = serde_json::from_str(
+        responses[4]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(loaded["truncated"], true);
+    assert!(loaded["estimated_tokens"].as_u64().unwrap() <= 8);
+
+    assert!(
+        responses[5]["result"]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|resource| resource["uri"] == "skill://rust-core/SKILL.md")
+    );
+    assert_eq!(responses[6]["result"]["contents"][0]["text"], expected);
+    assert_eq!(responses[7]["error"]["code"], -32602);
 }
