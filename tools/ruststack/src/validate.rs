@@ -23,6 +23,7 @@ pub const REQUIRED_ADAPTERS: &[&str] = &[
     "adapters/windsurf/rust-super-skills.md",
     "adapters/continue/rust-super-skills.md",
     "adapters/aider/CONVENTIONS.md",
+    "adapters/opencode/plugins/rust-super-skills/index.js",
     "adapters/commands/rust-sync.md",
 ];
 

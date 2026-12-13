@@ -39,6 +39,11 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+      # Node ships with the GitHub runners; no extra install is needed.
+      - name: OpenCode plugin test
+        if: runner.os == 'Linux'
+        run: node --test adapters/opencode/plugins/rust-super-skills/index.test.js
+
       # The isolation fixture uses bubblewrap and is skipped when absent.
       - name: Probe harness self-test
         if: runner.os == 'Linux'
