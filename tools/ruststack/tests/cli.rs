@@ -96,23 +96,27 @@ fn adapter_contract_errors(relative: &str, text: &str, domains: &[String]) -> Ve
     }
 
     if uses_native_skills(relative) {
-        if !normalized
-            .contains("Before designing or writing Rust code, activate `rust-super-skills`")
-        {
-            errors.push("missing native router activation before Rust design/code".to_string());
+        if !normalized.contains(
+            "Before designing or writing Rust code, if `rust-super-skills` is not already attached or loaded, activate it",
+        ) {
+            errors.push(
+                "missing conditional native router activation before Rust design/code".to_string(),
+            );
         }
         if !normalized.contains("native skill mechanism when available") {
             errors.push("missing conditional native skill mechanism".to_string());
         }
         if !normalized.contains(
-            "If the host exposes a `skill` tool, call `skill` with id `rust-super-skills`",
+            "If activation is needed and the host exposes a `skill` tool, call `skill` with id `rust-super-skills`",
         ) {
             errors.push("missing conditional skill call with the router id".to_string());
         }
         if !normalized.contains("hosts without that tool are not required to call it") {
             errors.push("missing opt-out for hosts without the native skill tool".to_string());
         }
-        let fallback = format!("If no native skill mechanism is available, read `{ROUTER_PATH}`");
+        let fallback = format!(
+            "If activation is needed but no native skill mechanism is available, read `{ROUTER_PATH}`"
+        );
         if !normalized.contains(fallback.as_str()) {
             errors.push("missing fallback to the portable router".to_string());
         }
@@ -155,7 +159,7 @@ fn adapter_contract_rejects_router_bypass_mutants() {
         assert!(adapter_contract_errors(relative, &text, &domains).is_empty());
 
         let mutant = if uses_native_skills(relative) {
-            text.replacen("activate `rust-super-skills`", "skip the router", 1)
+            text.replacen("activate it", "skip the router", 1)
         } else {
             text.replacen("Rust code, read", "Rust code, skip", 1)
         };
@@ -167,6 +171,39 @@ fn adapter_contract_rejects_router_bypass_mutants() {
                 .iter()
                 .any(|error| error.contains("activation") || error.contains("explicit read")),
             "{relative}: router bypass did not fail the activation contract: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn opencode_plugin_attaches_only_the_router_to_rust_prompts() {
+    let source = std::fs::read_to_string(
+        workspace_root().join("adapters/opencode/plugins/rust-super-skills/index.js"),
+    )
+    .unwrap();
+    for required in [
+        "const ROUTER_ID = \"rust-super-skills\"",
+        "export default Plugin.define({",
+        "id: ROUTER_ID",
+        "const RUST_SIGNAL = /\\b(?:rust|cargo|tokio|axum|dioxus|sqlx|serde)\\b|\\.rs\\b/i",
+        "ctx.session.hook(\"prompt\"",
+        "ctx.skill.list()",
+        "Array.isArray(result) ? result : result?.data",
+        "event.prompt.skills",
+        "selected.push({ id: ROUTER_ID })",
+    ] {
+        assert!(source.contains(required), "plugin is missing `{required}`");
+    }
+    assert_eq!(
+        source.matches(".push({ id:").count(),
+        1,
+        "plugin must attach exactly one skill"
+    );
+    assert!(source.matches("catch {").count() >= 2);
+    for forbidden in ["event.prompt.text =", "autoinvoke"] {
+        assert!(
+            !source.contains(forbidden),
+            "plugin must not contain `{forbidden}`"
         );
     }
 }
@@ -245,6 +282,7 @@ fn valid_pack() -> tempfile::TempDir {
     std::fs::create_dir_all(root.join("adapters/continue")).unwrap();
     std::fs::create_dir_all(root.join("adapters/aider")).unwrap();
     std::fs::create_dir_all(root.join("adapters/commands")).unwrap();
+    std::fs::create_dir_all(root.join("adapters/opencode/plugins/rust-super-skills")).unwrap();
     for (path, content) in [
         ("adapters/AGENTS.md", "# Rust Super Skills\n"),
         ("adapters/CLAUDE.md", "# Rust Super Skills\n"),
@@ -267,6 +305,10 @@ fn valid_pack() -> tempfile::TempDir {
             "---\nname: Rust Super Skills\nalwaysApply: true\n---\n# Rust Super Skills\n",
         ),
         ("adapters/aider/CONVENTIONS.md", "# Rust Super Skills\n"),
+        (
+            "adapters/opencode/plugins/rust-super-skills/index.js",
+            "export default {}\n",
+        ),
         (
             "adapters/commands/rust-sync.md",
             "---\ndescription: sync\n---\n# rust-sync\n",
@@ -366,6 +408,7 @@ fn install_into_explicit_destination() {
 fn installs_each_new_adapter_and_check_verifies_it() {
     let root = workspace_root();
     for (target, file) in [
+        ("opencode", ".opencode/plugins/rust-super-skills/index.js"),
         ("zed", ".rules"),
         ("windsurf", ".windsurf/rules/rust-super-skills.md"),
         ("continue", ".continue/rules/rust-super-skills.md"),
