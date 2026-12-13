@@ -40,6 +40,7 @@ pub fn project_with_sources(sources: Vec<Source>) -> Fixture {
     fs::create_dir_all(root.join("adapters/continue")).unwrap();
     fs::create_dir_all(root.join("adapters/aider")).unwrap();
     fs::create_dir_all(root.join("adapters/commands")).unwrap();
+    fs::create_dir_all(root.join("adapters/opencode/plugins/rust-super-skills")).unwrap();
     fs::write(root.join("adapters/AGENTS.md"), "# Rust Super Skills\n").unwrap();
     fs::write(root.join("adapters/CLAUDE.md"), "# Rust Super Skills\n").unwrap();
     fs::write(root.join("adapters/GEMINI.md"), "# Rust Super Skills\n").unwrap();
@@ -72,6 +73,11 @@ pub fn project_with_sources(sources: Vec<Source>) -> Fixture {
     fs::write(
         root.join("adapters/commands/rust-sync.md"),
         "---\ndescription: sync\n---\n# rust-sync\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("adapters/opencode/plugins/rust-super-skills/index.js"),
+        "export default {}\n",
     )
     .unwrap();
     fs::create_dir_all(root.join("evals")).unwrap();

@@ -50,7 +50,7 @@ pack at `.rust-super-skills/bin/`.
 
 | Target | Skill files | Adapter |
 |---|---|---|
-| `opencode` | `.opencode/skills/<skill>/SKILL.md` + portable tree | `AGENTS.md` + `.opencode/command/rust-sync.md` |
+| `opencode` | `.opencode/skills/<skill>/SKILL.md` + portable tree | `AGENTS.md` + `.opencode/command/rust-sync.md` + `.opencode/plugins/rust-super-skills/index.js` |
 | `claude` | `.claude/skills/<skill>/SKILL.md` + portable tree | `CLAUDE.md` + `.claude/commands/rust-sync.md` |
 | `codex` | portable tree | `AGENTS.md` |
 | `gemini` | portable tree | `GEMINI.md` |
@@ -61,6 +61,13 @@ Every install also writes the portable tree
 `.rust-super-skills/skills/<skill>/SKILL.md` and
 `.rust-super-skills/manifest.json` (pack version, selected targets, whether
 references/CLI/link mode were used).
+
+The OpenCode plugin is project-local at
+`.opencode/plugins/rust-super-skills/index.js`. On Rust prompts it attaches the
+router and at most one matching domain skill, reading their triggers from the
+installed `SKILL.md` frontmatter. It never rewrites the prompt and fails open
+when the skill catalog or metadata is unavailable (no attachments, or the
+router only).
 
 ## Global install (`--global`)
 

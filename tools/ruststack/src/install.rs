@@ -901,6 +901,10 @@ fn adapter_files(project: &Project, target: Target) -> Vec<(PathBuf, PathBuf)> {
                 project.path("adapters/AGENTS.md"),
             ),
             (
+                PathBuf::from(".opencode/plugins/rust-super-skills/index.js"),
+                project.path("adapters/opencode/plugins/rust-super-skills/index.js"),
+            ),
+            (
                 PathBuf::from(".opencode/command/rust-sync.md"),
                 project.path("adapters/commands/rust-sync.md"),
             ),
@@ -1187,6 +1191,7 @@ mod tests {
             "GEMINI.md",
             ".cursor/rules/rust-super-skills.mdc",
             ".github/copilot-instructions.md",
+            ".opencode/plugins/rust-super-skills/index.js",
             ".opencode/command/rust-sync.md",
             ".claude/commands/rust-sync.md",
             ".rules",
