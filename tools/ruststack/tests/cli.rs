@@ -104,7 +104,15 @@ fn adapter_contract_errors(relative: &str, text: &str, domains: &[String]) -> Ve
         if !normalized.contains("native skill mechanism when available") {
             errors.push("missing conditional native skill mechanism".to_string());
         }
-        let fallback = format!("otherwise read `{ROUTER_PATH}`");
+        if !normalized.contains(
+            "If the host exposes a `skill` tool, call `skill` with id `rust-super-skills`",
+        ) {
+            errors.push("missing conditional skill call with the router id".to_string());
+        }
+        if !normalized.contains("hosts without that tool are not required to call it") {
+            errors.push("missing opt-out for hosts without the native skill tool".to_string());
+        }
+        let fallback = format!("If no native skill mechanism is available, read `{ROUTER_PATH}`");
         if !normalized.contains(fallback.as_str()) {
             errors.push("missing fallback to the portable router".to_string());
         }
