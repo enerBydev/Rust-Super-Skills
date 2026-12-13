@@ -15,11 +15,11 @@ globset = "0.4"
 ruststack-frontmatter = { path = "../frontmatter", version = "0.2.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
-toml = "0.8"
+sha2 = "0.11"
+toml = "1.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ureq = "2"
+ureq = "3"
 walkdir = "2"
 
 [dev-dependencies]

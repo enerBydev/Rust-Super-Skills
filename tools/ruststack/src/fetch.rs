@@ -98,32 +98,38 @@ impl UreqTransport {
         last_modified: Option<&str>,
     ) -> Result<HttpGet> {
         let mut request = ureq::get(url)
-            .set(
+            .header(
                 "User-Agent",
                 "ruststack/0.1 (+https://github.com/enerBydev/Rust-Super-Skills)",
             )
-            .timeout(self.timeout);
+            .config()
+            .timeout_global(Some(self.timeout))
+            // ureq 3 raises the default redirect budget to 10; keep the
+            // ureq 2 behaviour this transport was written against.
+            .max_redirects(5)
+            .build();
         if let Some(etag) = etag {
-            request = request.set("If-None-Match", etag);
+            request = request.header("If-None-Match", etag);
         }
         if let Some(last_modified) = last_modified {
-            request = request.set("If-Modified-Since", last_modified);
+            request = request.header("If-Modified-Since", last_modified);
         }
         let response = request.call().with_context(|| format!("GET {url}"))?;
         // ureq only turns >= 400 into errors, so a 304 arrives as a normal
         // (bodyless) response. It is a success for a conditional GET.
-        if response.status() == 304 {
+        if response.status() == ureq::http::StatusCode::NOT_MODIFIED {
             return Ok(HttpGet {
-                etag: response.header("ETag").map(str::to_string),
-                last_modified: response.header("Last-Modified").map(str::to_string),
+                etag: response_header(&response, "ETag"),
+                last_modified: response_header(&response, "Last-Modified"),
                 not_modified: true,
                 ..HttpGet::default()
             });
         }
-        let etag = response.header("ETag").map(str::to_string);
-        let last_modified = response.header("Last-Modified").map(str::to_string);
+        let etag = response_header(&response, "ETag");
+        let last_modified = response_header(&response, "Last-Modified");
         let mut body = Vec::new();
         response
+            .into_body()
             .into_reader()
             .read_to_end(&mut body)
             .with_context(|| format!("reading response body from {url}"))?;
@@ -134,6 +140,15 @@ impl UreqTransport {
             not_modified: false,
         })
     }
+}
+
+/// Read a response header as UTF-8, dropping it when it is absent or invalid.
+fn response_header(response: &ureq::http::Response<ureq::Body>, name: &str) -> Option<String> {
+    response
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string)
 }
 
 /// Retry an operation with exponential backoff, returning the last error.

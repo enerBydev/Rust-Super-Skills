@@ -7,6 +7,9 @@ passed.
 
 ## From source
 
+Building needs a C toolchain and CMake: `ureq` 3 uses rustls with the
+`aws-lc-rs` backend, and its `aws-lc-sys` build script compiles C code.
+
 ```bash
 cargo build --workspace
 cargo run -p ruststack -- install --target all --dest /tmp/agents
