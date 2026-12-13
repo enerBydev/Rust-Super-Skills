@@ -45,7 +45,9 @@ function parseList(source, field) {
   if (typeof source !== "string") return []
   const header = source.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
   if (!header) return []
-  const match = header[1].match(new RegExp(`^${field}:\\s*\\[([^\\]]*)\\]\\s*$`, "m"))
+  const match = header[1].match(
+    new RegExp(`^${field}\\s*:\\s*\\[([^\\]]*)\\]\\s*$`, "m"),
+  )
   if (!match) return []
   return match[1]
     .split(",")

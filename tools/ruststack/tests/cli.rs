@@ -48,6 +48,14 @@ fn validates_the_real_pack() {
 }
 
 const ROUTER_PATH: &str = ".rust-super-skills/skills/rust-super-skills/SKILL.md";
+/// Rust work the router must cover: design, code, analysis, review and debugging.
+const ROUTER_SCOPE: &[&str] = &[
+    "designing",
+    "writing",
+    "analyzing",
+    "reviewing",
+    "debugging",
+];
 const ADAPTERS: &[&str] = &[
     "adapters/AGENTS.md",
     "adapters/CLAUDE.md",
@@ -85,23 +93,30 @@ fn adapter_contract_errors(relative: &str, text: &str, domains: &[String]) -> Ve
     let lowercase = normalized.to_lowercase();
     let mut errors = Vec::new();
 
-    if !normalized.contains("Before designing or writing Rust code") {
-        errors.push("missing router timing before Rust design/code".to_string());
+    let missing_scope = ROUTER_SCOPE
+        .iter()
+        .copied()
+        .filter(|verb| !lowercase.contains(verb))
+        .collect::<Vec<_>>();
+    if !missing_scope.is_empty() {
+        errors.push(format!(
+            "router activation must cover Rust design, code, analysis, review and debugging; missing {missing_scope:?}"
+        ));
     }
     if !normalized.contains(ROUTER_PATH) {
         errors.push("missing portable router path".to_string());
+    } else if normalized.matches(ROUTER_PATH).count() != 1 {
+        errors.push("portable router path must appear exactly once".to_string());
     }
     if !normalized.contains("router's table") && !normalized.contains("its routing table") {
         errors.push("missing delegation to the router table".to_string());
     }
 
     if uses_native_skills(relative) {
-        if !normalized.contains(
-            "Before designing or writing Rust code, if `rust-super-skills` is not already attached or loaded, activate it",
-        ) {
-            errors.push(
-                "missing conditional native router activation before Rust design/code".to_string(),
-            );
+        if !normalized
+            .contains("if `rust-super-skills` is not already attached or loaded, activate it")
+        {
+            errors.push("missing conditional native router activation".to_string());
         }
         if !normalized.contains("native skill mechanism when available") {
             errors.push("missing conditional native skill mechanism".to_string());
@@ -120,18 +135,26 @@ fn adapter_contract_errors(relative: &str, text: &str, domains: &[String]) -> Ve
         if !normalized.contains("hosts without that tool are not required to call it") {
             errors.push("missing opt-out for hosts without the native skill tool".to_string());
         }
-        let fallback = format!(
-            "If activation is needed but no native skill mechanism is available, read `{ROUTER_PATH}`"
-        );
-        if !normalized.contains(fallback.as_str()) {
+        if !lowercase.contains("no native skill mechanism") {
+            errors.push("missing native-mechanism fallback condition".to_string());
+        }
+        if !lowercase.contains("does not load the router")
+            && !lowercase.contains("fails to load the router")
+        {
+            errors.push(
+                "fallback must also cover a native mechanism that does not load the router"
+                    .to_string(),
+            );
+        }
+        if !normalized.contains(&format!("read `{ROUTER_PATH}`")) {
             errors.push("missing fallback to the portable router".to_string());
         }
     } else {
-        let explicit_read = format!("Before designing or writing Rust code, read `{ROUTER_PATH}`");
-        if !normalized.contains(explicit_read.as_str()) {
-            errors.push(
-                "missing explicit read of the portable router before Rust design/code".to_string(),
-            );
+        if !lowercase.contains("before ") || !lowercase.contains("rust code") {
+            errors.push("missing router timing before Rust work".to_string());
+        }
+        if !normalized.contains(&format!("read `{ROUTER_PATH}`")) {
+            errors.push("missing explicit read of the portable router".to_string());
         }
     }
 

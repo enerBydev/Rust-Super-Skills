@@ -1,6 +1,6 @@
 ---
 name: rust-super-skills
-description: Router for the Rust fullstack knowledge skills. Use when a task involves Rust, Cargo, async/Tokio, web APIs (Axum/SQLx), Dioxus UI, databases or Rust tooling; load it before designing or writing Rust code to select the right domain skill and knowledge references.
+description: Router for the Rust fullstack knowledge skills. Use when a task involves Rust, Cargo, async/Tokio, web APIs (Axum/SQLx), Dioxus UI, databases or Rust tooling; load it before designing, writing, analyzing, reviewing or debugging Rust code to select the right domain skill and knowledge references.
 version: 0.1.0
 domain: router
 triggers: [rust, cargo, tokio, axum, dioxus, sqlx, serde, wasm, clippy, miri, borrow checker, lifetime, macro, bevy, ffi, no_std, jwt, benchmark, tensor, blockchain]
