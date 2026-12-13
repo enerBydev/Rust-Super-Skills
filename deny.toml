@@ -36,14 +36,13 @@ allow = [
     "ISC",
     # BSD-3-Clause-only crate: subtle (rustls/ring constant-time primitives).
     "BSD-3-Clause",
-    # Unicode-3.0-only crates: the icu4x stack (icu_*), litemap, potential_utf,
-    # tinystr, writeable, yoke, zerofrom, zerotrie, zerovec (pulled in by
-    # idna/url), and unicode-ident ((MIT OR Apache-2.0) AND Unicode-3.0).
+    # Unicode-3.0-only crate: unicode-ident ((MIT OR Apache-2.0) AND
+    # Unicode-3.0), pulled in by proc-macro2/syn.
     "Unicode-3.0",
     # Zlib-only crate: zlib-rs (flate2 backend).
     "Zlib",
-    # CDLA-Permissive-2.0-only crates: webpki-roots 0.26 and 1.0 (Mozilla CA
-    # root store data, permissive data license).
+    # CDLA-Permissive-2.0-only crate: webpki-roots 1.0 (Mozilla CA root store
+    # data, permissive data license).
     "CDLA-Permissive-2.0",
 ]
 # Deliberately NOT allowed: LGPL-2.1-or-later. It only appears as an

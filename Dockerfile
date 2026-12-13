@@ -9,6 +9,10 @@
 #   docker build --target dev -t rust-super-skills:dev .
 
 FROM rust:1.88-bookworm AS build
+# aws-lc-sys (rustls' crypto backend, pulled in by ureq 3) builds with cmake.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends cmake \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY tools/ruststack/Cargo.toml tools/ruststack/Cargo.toml
@@ -30,7 +34,7 @@ RUN cargo build --release -p ruststack
 FROM rust:1.88-bookworm AS dev
 RUN rustup component add rustfmt clippy \
  && apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git \
+ && apt-get install -y --no-install-recommends ca-certificates cmake git \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/ruststack /usr/local/bin/ruststack
 WORKDIR /workspace
