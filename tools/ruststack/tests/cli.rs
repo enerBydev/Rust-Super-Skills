@@ -106,6 +106,12 @@ fn adapter_contract_errors(relative: &str, text: &str, domains: &[String]) -> Ve
         if !normalized.contains("native skill mechanism when available") {
             errors.push("missing conditional native skill mechanism".to_string());
         }
+        if !normalized.contains("including host attachments") {
+            errors.push("missing host attachments in the domain budget".to_string());
+        }
+        if !normalized.contains("do not reload skills already attached or loaded") {
+            errors.push("missing duplicate-load guard for attached skills".to_string());
+        }
         if !normalized.contains(
             "If activation is needed and the host exposes a `skill` tool, call `skill` with id `rust-super-skills`",
         ) {
@@ -176,11 +182,11 @@ fn adapter_contract_rejects_router_bypass_mutants() {
 }
 
 #[test]
-fn opencode_plugin_attaches_only_the_router_to_rust_prompts() {
-    let source = std::fs::read_to_string(
-        workspace_root().join("adapters/opencode/plugins/rust-super-skills/index.js"),
-    )
-    .unwrap();
+fn opencode_plugin_routes_rust_prompts_from_installed_metadata() {
+    let root = workspace_root();
+    let source =
+        std::fs::read_to_string(root.join("adapters/opencode/plugins/rust-super-skills/index.js"))
+            .unwrap();
     for required in [
         "const ROUTER_ID = \"rust-super-skills\"",
         "export default Plugin.define({",
@@ -189,18 +195,49 @@ fn opencode_plugin_attaches_only_the_router_to_rust_prompts() {
         "ctx.session.hook(\"prompt\"",
         "ctx.skill.list()",
         "Array.isArray(result) ? result : result?.data",
-        "event.prompt.skills",
-        "selected.push({ id: ROUTER_ID })",
+        "Bun.file(router.path).text()",
+        "Bun.file(skill.path).text()",
+        "parseList(routerSource, \"related\")",
+        "parseList(source, \"triggers\")",
+        "function matchesTrigger",
+        "function scoreTriggers",
+        "const attachments = [ROUTER_ID]",
+        "attachments.push(routing.winner)",
+        "selected.push({ id })",
     ] {
         assert!(source.contains(required), "plugin is missing `{required}`");
     }
     assert_eq!(
-        source.matches(".push({ id:").count(),
+        source.matches("selected.push({ id })").count(),
         1,
-        "plugin must attach exactly one skill"
+        "plugin must have one attachment mutation site"
     );
-    assert!(source.matches("catch {").count() >= 2);
-    for forbidden in ["event.prompt.text =", "autoinvoke"] {
+    assert_eq!(
+        source.matches("attachments.push(routing.winner)").count(),
+        1
+    );
+    assert!(source.matches("catch {").count() >= 3);
+    for domain in domain_names(&root) {
+        for quoted in [
+            format!("\"{domain}\""),
+            format!("'{domain}'"),
+            format!("`{domain}`"),
+        ] {
+            assert!(
+                !source.contains(&quoted),
+                "plugin duplicates installed domain `{domain}` instead of reading router metadata"
+            );
+        }
+    }
+    for forbidden in [
+        "event.prompt.text =",
+        "autoinvoke",
+        "fetch(",
+        "Bun.write",
+        "Bun.spawn",
+        "Bun.$",
+        "node:child_process",
+    ] {
         assert!(
             !source.contains(forbidden),
             "plugin must not contain `{forbidden}`"
