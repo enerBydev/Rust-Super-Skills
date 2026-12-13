@@ -38,6 +38,25 @@ fn main() -> std::process::ExitCode {
 
 /// Run a command, always persisting its metrics (even when it fails).
 fn execute(cli: Cli) -> Result<u8> {
+    // Adapter-facing fast path: explicit SKILL.md paths need no pack on disk,
+    // so the OpenCode plugin can route from any installed layout. It is
+    // read-only, which is why it records no metrics.
+    if let Command::Route {
+        query,
+        limit,
+        skill,
+    } = &cli.command
+        && !skill.is_empty()
+    {
+        let report = route::run_paths(skill, query, *limit);
+        if cli.json {
+            emit_json(&report)?;
+        } else {
+            print!("{}", route::render_human(&report));
+        }
+        return Ok(0);
+    }
+
     let project = Project::discover(cli.root.as_deref())?;
     let mut metrics = MetricsRecorder::new(cli.command.name());
     let span = tracing::info_span!("command", name = cli.command.name());
@@ -353,7 +372,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             }
             Ok(0)
         }
-        Command::Route { query, limit } => {
+        Command::Route { query, limit, .. } => {
             let report = route::run(project, query, *limit)?;
             metrics.incr("candidates", report.candidates.len() as u64);
             if cli.json {

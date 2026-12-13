@@ -66,11 +66,18 @@ Every install also writes the portable tree
 references/CLI/link mode were used).
 
 The OpenCode plugin is project-local at
-`.opencode/plugins/rust-super-skills/index.js`. On Rust prompts it attaches the
-router and at most one matching domain skill, reading their triggers from the
-installed `SKILL.md` frontmatter. It never rewrites the prompt and fails open
-when the skill catalog or metadata is unavailable (no attachments, or the
-router only).
+`.opencode/plugins/rust-super-skills/index.js`. On Rust prompts it asks the
+`ruststack` CLI (`route --json`) for the routing decision and attaches the
+router plus at most one domain skill; the adapter owns no matching rules of its
+own. The CLI is found through `RUSTSTACK_BIN`, `.rust-super-skills/bin`
+(installed by `install --with-cli`) or `PATH`. The plugin never rewrites the
+prompt and fails open: no attachments when the skill catalog is unavailable,
+router only when the CLI is missing or its metadata is broken. Routing answers
+are bounded by a short timeout.
+
+The routing corpus in `evals/routing-fixtures.json` is shared by the Rust
+router test and the plugin's `node --test` suite, so both sides must agree on
+every winner, tie and abstention.
 
 ## Global install (`--global`)
 

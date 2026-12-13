@@ -1,136 +1,95 @@
 import { Plugin } from "@opencode/plugin"
 
 const ROUTER_ID = "rust-super-skills"
+const ROUTE_TIMEOUT_MS = 1500
+const BIN_RELATIVE = ".rust-super-skills/bin"
+// Coarse Rust signal, used only when `ruststack route` cannot answer.
 const RUST_FALLBACK = /\b(?:rust|cargo)\b|\.rs\b/i
-// Single-word triggers too common to pick a domain on their own.
-const GENERIC_TRIGGERS = new Set([
-  "api",
-  "apis",
-  "auth",
-  "component",
-  "config",
-  "data",
-  "error",
-  "errors",
-  "http",
-  "https",
-  "json",
-  "macro",
-  "macros",
-  "model",
-  "props",
-  "query",
-  "request",
-  "response",
-  "router",
-  "select",
-  "send",
-  "server",
-  "session",
-  "sessions",
-  "signal",
-  "signals",
-  "state",
-  "stream",
-  "streams",
-  "sync",
-  "test",
-  "tests",
-  "testing",
-  "tower",
-  "transaction",
-])
 
-function parseList(source, field) {
-  if (typeof source !== "string") return []
-  const header = source.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
-  if (!header) return []
-  const match = header[1].match(
-    new RegExp(`^${field}\\s*:\\s*\\[([^\\]]*)\\]\\s*$`, "m"),
-  )
-  if (!match) return []
-  return match[1]
-    .split(",")
-    .map((value) => value.trim())
-    .map((value) => {
-      const quoted =
-        value.length >= 2 &&
-        ((value.startsWith('"') && value.endsWith('"')) ||
-          (value.startsWith("'") && value.endsWith("'")))
-      return quoted ? value.slice(1, -1).trim() : value
-    })
-    .filter(Boolean)
+function executableName() {
+  return process.platform === "win32" ? "ruststack.exe" : "ruststack"
 }
 
-function words(text) {
-  return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
-}
-
-function matchesTrigger(queryWords, trigger) {
-  const triggerWords = words(trigger)
-  if (triggerWords.length === 0 || triggerWords.length > queryWords.length) {
+async function exists(path) {
+  try {
+    return await Bun.file(path).exists()
+  } catch {
     return false
   }
-  return queryWords.some((_, start) => {
-    if (start + triggerWords.length > queryWords.length) return false
-    return triggerWords.every(
-      (triggerWord, offset) => queryWords[start + offset] === triggerWord,
-    )
-  })
 }
 
-function triggerWeight(trigger) {
-  const triggerWords = words(trigger)
-  if (triggerWords.length > 1) return 2
-  return GENERIC_TRIGGERS.has(triggerWords[0]) ? 0 : 1
-}
-
-function scoreTriggers(queryWords, triggers) {
-  const distinct = new Set(
-    triggers.map((trigger) => trigger.trim().toLowerCase()).filter(Boolean),
-  )
-  let score = 0
-  for (const trigger of distinct) {
-    if (matchesTrigger(queryWords, trigger)) score += triggerWeight(trigger)
-  }
-  return score
-}
-
-function hasRustSignal(text, queryWords, triggers) {
-  if (triggers.length === 0) return RUST_FALLBACK.test(text)
-  return triggers.some((trigger) => matchesTrigger(queryWords, trigger))
-}
-
-async function routeDomain(catalog, routerSource, promptText) {
-  const related = new Set(parseList(routerSource, "related"))
-  const installed = new Map(catalog.map((skill) => [skill?.id, skill]))
-  const domains = [...related].filter(
-    (id) => id !== ROUTER_ID && installed.has(id),
-  )
-  const candidates = []
-
-  for (const id of domains) {
-    const skill = installed.get(id)
-    if (typeof skill.path !== "string" || skill.path.length === 0) return null
-    const source = await Bun.file(skill.path).text()
-    candidates.push({ id, triggers: parseList(source, "triggers") })
-  }
-
-  const queryWords = words(promptText)
-  let winner
-  let bestScore = 0
-  let tied = false
-  for (const candidate of candidates) {
-    const score = scoreTriggers(queryWords, candidate.triggers)
-    if (score > bestScore) {
-      bestScore = score
-      winner = candidate.id
-      tied = false
-    } else if (score === bestScore && score > 0) {
-      tied = true
+// The CLI ships in .rust-super-skills/bin with `install --with-cli`; PATH is
+// the fallback and RUSTSTACK_BIN overrides both.
+async function findRuststack(skillPaths) {
+  const configured = Bun.env?.RUSTSTACK_BIN
+  if (typeof configured === "string" && configured.length > 0) return configured
+  for (const skillPath of skillPaths) {
+    let dir = skillPath
+    for (let depth = 0; depth < 6; depth += 1) {
+      const slash = Math.max(dir.lastIndexOf("/"), dir.lastIndexOf("\\"))
+      if (slash <= 0) break
+      dir = dir.slice(0, slash)
+      const candidate = `${dir}/${BIN_RELATIVE}/${executableName()}`
+      if (await exists(candidate)) return candidate
     }
   }
-  return { domains, winner: tied ? undefined : winner }
+  const local = `${BIN_RELATIVE}/${executableName()}`
+  if (await exists(local)) return local
+  try {
+    return Bun.which?.("ruststack") ?? null
+  } catch {
+    return null
+  }
+}
+
+// Ask the Rust router for the decision. Returns null on any failure so the
+// caller can fail open; this adapter owns no matching rules of its own.
+async function routeQuery(paths, query) {
+  const binary = await findRuststack(paths)
+  if (!binary) return null
+  const args = [binary, "route", "--json", "--limit", "0"]
+  for (const path of paths) args.push("--skill", path)
+  args.push("--", query)
+  let proc
+  try {
+    proc = Bun.spawn(args, { stdin: "ignore", stdout: "pipe", stderr: "ignore" })
+  } catch {
+    return null
+  }
+  const timer = setTimeout(() => {
+    try {
+      proc.kill()
+    } catch {
+      // The process already exited.
+    }
+  }, ROUTE_TIMEOUT_MS)
+  try {
+    const output = await new Response(proc.stdout).text()
+    const code = await proc.exited
+    if (code !== 0) return null
+    const report = JSON.parse(output)
+    return Array.isArray(report?.candidates) ? report : null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// Attach the router plus at most one domain. `route` sorts candidates by
+// score descending, so the first domain is the winner and an equal second
+// score is a tie. No router candidate means the prompt is not a Rust task.
+function attachmentsFor(report, selected) {
+  const router = report.candidates.find((candidate) => candidate?.skill === ROUTER_ID)
+  if (!router) return []
+  const ids = [ROUTER_ID]
+  const domains = report.candidates.filter((candidate) => candidate?.skill !== ROUTER_ID)
+  const top = domains[0]
+  if (!top) return ids
+  const tied = domains.some((candidate, index) => index > 0 && candidate.score === top.score)
+  const alreadySelected = selected.some((skill) => skill?.id && skill.id !== ROUTER_ID)
+  if (!tied && !alreadySelected) ids.push(top.skill)
+  return ids
 }
 
 export default Plugin.define({
@@ -139,7 +98,7 @@ export default Plugin.define({
     try {
       await ctx.session.hook("prompt", async (event) => {
         try {
-          const text = event.prompt.text
+          const text = event.prompt?.text
           if (typeof text !== "string") return
 
           const selected = (event.prompt.skills ??= [])
@@ -156,27 +115,21 @@ export default Plugin.define({
           const router = catalog.find((skill) => skill?.id === ROUTER_ID)
           if (!router) return
 
-          let routerSource = ""
-          try {
-            routerSource = await Bun.file(router.path).text()
-          } catch {
-            // Missing router metadata falls back to the minimal Rust gate.
-          }
-          const queryWords = words(text)
-          const triggers = parseList(routerSource, "triggers")
-          if (!hasRustSignal(text, queryWords, triggers)) return
+          const paths = catalog
+            .map((skill) => skill?.path)
+            .filter((path) => typeof path === "string" && path.length > 0)
 
-          const attachments = [ROUTER_ID]
-          try {
-            const routing = await routeDomain(catalog, routerSource, text)
-            if (
-              routing?.winner &&
-              !selected.some((skill) => routing.domains.includes(skill?.id))
-            ) {
-              attachments.push(routing.winner)
+          let attachments = []
+          if (typeof router.path === "string" && router.path.length > 0) {
+            const report = await routeQuery(paths, text)
+            if (report) {
+              attachments = attachmentsFor(report, selected)
+            } else if (RUST_FALLBACK.test(text)) {
+              // Broken metadata or a missing CLI: degrade to the router only.
+              attachments = [ROUTER_ID]
             }
-          } catch {
-            // Domain metadata failures degrade to the router only.
+          } else if (RUST_FALLBACK.test(text)) {
+            attachments = [ROUTER_ID]
           }
 
           for (const id of attachments) {

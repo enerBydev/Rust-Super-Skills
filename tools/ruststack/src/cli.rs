@@ -225,6 +225,10 @@ pub enum Command {
         /// Maximum candidates (default follows the router's two-skill rule).
         #[arg(long, default_value_t = 2)]
         limit: usize,
+        /// Read these SKILL.md files instead of discovering a pack on disk.
+        /// Repeatable; adapters that only know installed skill paths use it.
+        #[arg(long = "skill", value_name = "SKILL.md")]
+        skill: Vec<PathBuf>,
     },
 
     /// Heuristically scan fetched knowledge for prompt-injection markers.

@@ -205,7 +205,7 @@ fn adapter_contract_rejects_router_bypass_mutants() {
 }
 
 #[test]
-fn opencode_plugin_routes_rust_prompts_from_installed_metadata() {
+fn opencode_plugin_delegates_routing_to_ruststack() {
     let root = workspace_root();
     let source =
         std::fs::read_to_string(root.join("adapters/opencode/plugins/rust-super-skills/index.js"))
@@ -214,22 +214,20 @@ fn opencode_plugin_routes_rust_prompts_from_installed_metadata() {
         "const ROUTER_ID = \"rust-super-skills\"",
         "export default Plugin.define({",
         "id: ROUTER_ID",
+        "const ROUTE_TIMEOUT_MS = 1500",
         "const RUST_FALLBACK = /\\b(?:rust|cargo)\\b|\\.rs\\b/i",
-        "function hasRustSignal",
-        "parseList(routerSource, \"triggers\")",
-        "const GENERIC_TRIGGERS = new Set([",
-        "function triggerWeight",
+        "const BIN_RELATIVE = \".rust-super-skills/bin\"",
+        "Bun.env?.RUSTSTACK_BIN",
+        "Bun.which?.(\"ruststack\")",
         "ctx.session.hook(\"prompt\"",
         "ctx.skill.list()",
         "Array.isArray(result) ? result : result?.data",
-        "Bun.file(router.path).text()",
-        "Bun.file(skill.path).text()",
-        "parseList(routerSource, \"related\")",
-        "parseList(source, \"triggers\")",
-        "function matchesTrigger",
-        "function scoreTriggers",
-        "const attachments = [ROUTER_ID]",
-        "attachments.push(routing.winner)",
+        "const args = [binary, \"route\", \"--json\", \"--limit\", \"0\"]",
+        "args.push(\"--skill\", path)",
+        "Bun.spawn(args,",
+        "proc.kill()",
+        "clearTimeout(timer)",
+        "function attachmentsFor",
         "selected.push({ id })",
     ] {
         assert!(source.contains(required), "plugin is missing `{required}`");
@@ -240,8 +238,9 @@ fn opencode_plugin_routes_rust_prompts_from_installed_metadata() {
         "plugin must have one attachment mutation site"
     );
     assert_eq!(
-        source.matches("attachments.push(routing.winner)").count(),
-        1
+        source.matches("Bun.spawn(").count(),
+        1,
+        "plugin must have one controlled subprocess site"
     );
     assert!(source.matches("catch {").count() >= 3);
     for domain in domain_names(&root) {
@@ -262,9 +261,17 @@ fn opencode_plugin_routes_rust_prompts_from_installed_metadata() {
         "const RUST_SIGNAL",
         "fetch(",
         "Bun.write",
-        "Bun.spawn",
         "Bun.$",
         "node:child_process",
+        "GENERIC_TRIGGERS",
+        "triggerWeight",
+        "scoreTriggers",
+        "matchesTrigger",
+        "parseList",
+        "Bun.file(router.path)",
+        "Bun.file(skill.path)",
+        "\"triggers\"",
+        "\"related\"",
     ] {
         assert!(
             !source.contains(forbidden),

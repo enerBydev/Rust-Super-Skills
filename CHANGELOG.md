@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Shared routing parity corpus (`evals/routing-fixtures.json`, 27 cases)
+  executed by both the Rust router test and the plugin's `node --test` suite.
 - `lint` semantic compile for `rust,compile` fences: `rustc --emit=metadata`
   for self-contained snippets and a scratch Cargo crate (`cargo check
   --offline`) when `deps=` is declared; syntax checking is kept and both
@@ -88,6 +90,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- OpenCode plugin routing has a single source of truth: the plugin calls
+  `ruststack route --json` (bounded by a short timeout, fail-open) instead of
+  re-implementing trigger matching, weights and generic-word filtering in
+  JavaScript. The Rust router now also honors the router's `related` list when
+  one is present, and `route --skill <SKILL.md>` routes explicit installed
+  files without discovering a pack on disk.
 - `search` and `scan` avoid the per-line allocations that dominated large
   knowledge snapshots: `search` keeps lines as slices of the file, borrows
   already-lowercase tokens and skips the ASCII fast path for multiline
