@@ -161,6 +161,21 @@ test("parses CRLF frontmatter and quoted list values", async () => {
   assert.equal(result.text, "Rust tokio")
 })
 
+test("parses list fields with or without space before the colon", async () => {
+  const compact = {
+    [router.path]: "---\ntriggers: [rust, tokio]\nrelated: [domain-a]\n---\n",
+    [domainA.path]: "---\ntriggers: [tokio]\n---\n",
+  }
+  const spaced = {
+    [router.path]: "---\ntriggers : [rust, tokio]\nrelated : [domain-a]\n---\n",
+    [domainA.path]: "---\ntriggers : [tokio]\n---\n",
+  }
+  for (const files of [compact, spaced]) {
+    const result = await prompt("Rust tokio", { files })
+    assert.deepEqual(ids(result), ["rust-super-skills", "domain-a"])
+  }
+})
+
 test("metadata read failures degrade to router only", async () => {
   const files = {
     [router.path]: "---\nrelated: [domain-a, domain-b]\n---\n",
