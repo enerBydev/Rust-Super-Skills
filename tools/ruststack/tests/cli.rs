@@ -47,32 +47,118 @@ fn validates_the_real_pack() {
     assert!(stdout.contains("0 errors"), "{stdout}");
 }
 
+const ROUTER_PATH: &str = ".rust-super-skills/skills/rust-super-skills/SKILL.md";
+const ADAPTERS: &[&str] = &[
+    "adapters/AGENTS.md",
+    "adapters/CLAUDE.md",
+    "adapters/GEMINI.md",
+    "adapters/cursor/rust-super-skills.mdc",
+    "adapters/copilot/copilot-instructions.md",
+    "adapters/zed/rules.md",
+    "adapters/windsurf/rust-super-skills.md",
+    "adapters/continue/rust-super-skills.md",
+    "adapters/aider/CONVENTIONS.md",
+];
+
+fn uses_native_skills(relative: &str) -> bool {
+    matches!(relative, "adapters/AGENTS.md" | "adapters/CLAUDE.md")
+}
+
+fn domain_names(root: &Path) -> Vec<String> {
+    let mut names = std::fs::read_dir(root.join("skills"))
+        .unwrap()
+        .filter_map(|entry| {
+            let entry = entry.unwrap();
+            entry
+                .file_type()
+                .unwrap()
+                .is_dir()
+                .then(|| entry.file_name().to_string_lossy().into_owned())
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+fn adapter_contract_errors(relative: &str, text: &str, domains: &[String]) -> Vec<String> {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lowercase = normalized.to_lowercase();
+    let mut errors = Vec::new();
+
+    if !normalized.contains("Before designing or writing Rust code") {
+        errors.push("missing router timing before Rust design/code".to_string());
+    }
+    if !normalized.contains(ROUTER_PATH) {
+        errors.push("missing portable router path".to_string());
+    }
+    if !normalized.contains("router's table") && !normalized.contains("its routing table") {
+        errors.push("missing delegation to the router table".to_string());
+    }
+
+    if uses_native_skills(relative) {
+        if !normalized
+            .contains("Before designing or writing Rust code, activate `rust-super-skills`")
+        {
+            errors.push("missing native router activation before Rust design/code".to_string());
+        }
+        if !normalized.contains("native skill mechanism when available") {
+            errors.push("missing conditional native skill mechanism".to_string());
+        }
+        let fallback = format!("otherwise read `{ROUTER_PATH}`");
+        if !normalized.contains(fallback.as_str()) {
+            errors.push("missing fallback to the portable router".to_string());
+        }
+    } else {
+        let explicit_read = format!("Before designing or writing Rust code, read `{ROUTER_PATH}`");
+        if !normalized.contains(explicit_read.as_str()) {
+            errors.push(
+                "missing explicit read of the portable router before Rust design/code".to_string(),
+            );
+        }
+    }
+
+    for domain in domains {
+        if lowercase.contains(domain.as_str()) {
+            errors.push(format!(
+                "contains local domain `{domain}`; selection belongs in the router table"
+            ));
+        }
+    }
+    errors
+}
+
 #[test]
 fn real_adapters_activate_the_router_before_rust_work() {
     let root = workspace_root();
-    let adapters = [
-        "adapters/AGENTS.md",
-        "adapters/CLAUDE.md",
-        "adapters/GEMINI.md",
-        "adapters/cursor/rust-super-skills.mdc",
-        "adapters/copilot/copilot-instructions.md",
-        "adapters/zed/rules.md",
-        "adapters/windsurf/rust-super-skills.md",
-        "adapters/continue/rust-super-skills.md",
-        "adapters/aider/CONVENTIONS.md",
-    ];
-    for relative in adapters {
+    let domains = domain_names(&root);
+    for &relative in ADAPTERS {
         let text = std::fs::read_to_string(root.join(relative)).unwrap();
-        let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let errors = adapter_contract_errors(relative, &text, &domains);
+        assert!(errors.is_empty(), "{relative}: {errors:?}");
+    }
+}
+
+#[test]
+fn adapter_contract_rejects_router_bypass_mutants() {
+    let root = workspace_root();
+    let domains = domain_names(&root);
+    for &relative in ADAPTERS {
+        let text = std::fs::read_to_string(root.join(relative)).unwrap();
+        assert!(adapter_contract_errors(relative, &text, &domains).is_empty());
+
+        let mutant = if uses_native_skills(relative) {
+            text.replacen("activate `rust-super-skills`", "skip the router", 1)
+        } else {
+            text.replacen("Rust code, read", "Rust code, skip", 1)
+        };
+        assert_ne!(mutant, text, "{relative}: bypass mutation did not apply");
+
+        let errors = adapter_contract_errors(relative, &mutant, &domains);
         assert!(
-            normalized.contains("Before designing or writing Rust code"),
-            "{relative} must activate or read the router before Rust design and code"
-        );
-        assert!(
-            !normalized.contains(
-                "`rust-core`, `rust-async`, `rust-web`, `dioxus`, `rust-data`, `rust-tooling`"
-            ),
-            "{relative} must use the router table instead of the legacy six-domain list"
+            errors
+                .iter()
+                .any(|error| error.contains("activation") || error.contains("explicit read")),
+            "{relative}: router bypass did not fail the activation contract: {errors:?}"
         );
     }
 }
