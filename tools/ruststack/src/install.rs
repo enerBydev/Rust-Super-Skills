@@ -15,7 +15,8 @@ use crate::project::Project;
 /// Machine-readable record of what was installed.
 const MANIFEST_PATH: &str = ".rust-super-skills/manifest.json";
 
-/// Supported agent layouts.
+/// CLI-facing target names: parsing, `all` expansion and labels. Where each
+/// CLI reads its files is declared in `adapters/capabilities.toml`, not here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     Opencode,
@@ -579,6 +580,19 @@ fn create_symlink(_target: &Path, _path: &Path) -> Result<()> {
     bail!("install --link needs Unix symlinks (Windows requires developer mode)")
 }
 
+/// Reject a matrix path that could escape the destination root, even when
+/// the matrix was not validated first.
+fn matrix_path(target: Target, role: &str, value: &str) -> Result<()> {
+    if crate::capabilities::safe_relative(value) {
+        Ok(())
+    } else {
+        bail!(
+            "capability matrix for `{}` declares an unsafe {role} `{value}`",
+            target.label()
+        )
+    }
+}
+
 /// Build the complete relative-path -> content plan, de-duplicating files that
 /// several targets share (e.g. `AGENTS.md` for OpenCode and Codex).
 fn plan(
@@ -667,6 +681,7 @@ fn plan(
         match layout {
             Layout::Project => {
                 if let Some(skills_root) = capability.skills.project() {
+                    matrix_path(*target, "skills directory", skills_root)?;
                     for (name, bytes, source) in &skills {
                         actions.insert(
                             PathBuf::from(skills_root).join(name).join("SKILL.md"),
@@ -681,6 +696,8 @@ fn plan(
                     let Some(destination) = &adapter.project else {
                         continue;
                     };
+                    matrix_path(*target, "adapter template", &adapter.template)?;
+                    matrix_path(*target, "adapter destination", destination)?;
                     let source = project.path(&adapter.template);
                     let bytes = fs::read(&source)
                         .with_context(|| format!("reading {}", source.display()))?;
@@ -697,6 +714,7 @@ fn plan(
             }
             Layout::Global => {
                 if let Some(skills_root) = capability.skills.global() {
+                    matrix_path(*target, "skills directory", skills_root)?;
                     for (name, bytes, source) in &skills {
                         actions.insert(
                             PathBuf::from(skills_root).join(name).join("SKILL.md"),
@@ -711,6 +729,8 @@ fn plan(
                     let Some(destination) = &adapter.global else {
                         continue;
                     };
+                    matrix_path(*target, "adapter template", &adapter.template)?;
+                    matrix_path(*target, "adapter destination", destination)?;
                     let source = project.path(&adapter.template);
                     let bytes = fs::read(&source)
                         .with_context(|| format!("reading {}", source.display()))?;
@@ -1932,5 +1952,31 @@ mod tests {
         )
         .unwrap();
         assert!(check.ok(), "{:?}", check.conflicts);
+    }
+
+    #[test]
+    fn install_refuses_unsafe_matrix_paths() {
+        for (from, to, expected) in [
+            (
+                r#"template = "adapters/AGENTS.md""#,
+                r#"template = "../secret.txt""#,
+                "unsafe adapter template",
+            ),
+            (
+                r#"project = "AGENTS.md""#,
+                r#"project = "../../escape.md""#,
+                "unsafe adapter destination",
+            ),
+        ] {
+            let fixture = project_with_sources(Vec::new());
+            let path = fixture.project.path(CAPABILITIES_PATH);
+            let text = fs::read_to_string(&path).unwrap().replace(from, to);
+            fs::write(&path, text).unwrap();
+            let dest = tempfile::tempdir().unwrap();
+            let mut opts = options(vec![Target::Codex], false, true);
+            opts.dest = dest.path().to_path_buf();
+            let err = install(&fixture.project, &opts).unwrap_err().to_string();
+            assert!(err.contains(expected), "{expected}: {err}");
+        }
     }
 }

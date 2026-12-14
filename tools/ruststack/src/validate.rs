@@ -12,21 +12,6 @@ use crate::project::Project;
 /// Name the router `SKILL.md` must declare.
 pub const ROUTER_NAME: &str = "rust-super-skills";
 
-/// Adapter templates required so `install` can materialize every target.
-pub const REQUIRED_ADAPTERS: &[&str] = &[
-    "adapters/AGENTS.md",
-    "adapters/CLAUDE.md",
-    "adapters/GEMINI.md",
-    "adapters/cursor/rust-super-skills.mdc",
-    "adapters/copilot/copilot-instructions.md",
-    "adapters/zed/rules.md",
-    "adapters/windsurf/rust-super-skills.md",
-    "adapters/continue/rust-super-skills.md",
-    "adapters/aider/CONVENTIONS.md",
-    "adapters/opencode/plugins/rust-super-skills/index.js",
-    "adapters/commands/rust-sync.md",
-];
-
 /// Result of a validation run, serializable for `--json`.
 #[derive(Debug, Default, Serialize)]
 pub struct ValidateReport {
@@ -131,14 +116,8 @@ pub fn validate(project: &Project) -> Result<ValidateReport> {
 
     validate_router(project, &skill_names, &mut report)?;
 
-    for relative in REQUIRED_ADAPTERS {
-        if !project.path(relative).is_file() {
-            report
-                .errors
-                .push(format!("missing adapter template `{relative}`"));
-        }
-    }
-
+    // Adapter templates are validated through the capability matrix below:
+    // every template it references must exist, for every target.
     match crate::capabilities::Capabilities::load(
         &project.path(crate::capabilities::CAPABILITIES_PATH),
     ) {

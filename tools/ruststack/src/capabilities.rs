@@ -3,7 +3,7 @@
 //! MCP configuration. `install` materializes it, `validate` checks it and
 //! `capabilities` renders its documentation.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -74,6 +74,11 @@ impl Capabilities {
         }
         let known: BTreeSet<&str> = Target::all().iter().map(|target| target.label()).collect();
         let mut seen = BTreeSet::new();
+        // One destination may be shared by several targets (AGENTS.md), but
+        // only when they install the same template: a different template would
+        // silently overwrite the previous file.
+        let mut project_destinations: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+        let mut global_destinations: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
         for capability in &self.targets {
             if !seen.insert(capability.name.as_str()) {
                 errors.push(format!(
@@ -90,6 +95,24 @@ impl Capabilities {
                 ));
             }
             capability.validate(project, &mut errors);
+            for adapter in &capability.adapters {
+                record_destination(
+                    &mut project_destinations,
+                    capability,
+                    adapter,
+                    adapter.project.as_deref(),
+                    "project",
+                    &mut errors,
+                );
+                record_destination(
+                    &mut global_destinations,
+                    capability,
+                    adapter,
+                    adapter.global.as_deref(),
+                    "global",
+                    &mut errors,
+                );
+            }
         }
         for target in Target::all() {
             if !seen.contains(target.label()) {
@@ -158,6 +181,31 @@ impl Capabilities {
     }
 }
 
+fn record_destination<'a>(
+    destinations: &mut BTreeMap<&'a str, (&'a str, &'a str)>,
+    capability: &'a Capability,
+    adapter: &'a AdapterTemplate,
+    destination: Option<&'a str>,
+    layout: &str,
+    errors: &mut Vec<String>,
+) {
+    let Some(destination) = destination else {
+        return;
+    };
+    let previous = destinations.insert(
+        destination,
+        (adapter.template.as_str(), capability.name.as_str()),
+    );
+    if let Some((template, owner)) = previous
+        && template != adapter.template
+    {
+        errors.push(format!(
+            "capabilities: duplicate {layout} destination `{destination}` in `{}` (already `{template}` from `{owner}`)",
+            capability.name
+        ));
+    }
+}
+
 impl Capability {
     fn validate(&self, project: &Project, errors: &mut Vec<String>) {
         let label = &self.name;
@@ -207,11 +255,18 @@ impl Capability {
                 errors.push(format!(
                     "capabilities: {label}: adapter with an empty template"
                 ));
-            } else if !project.path(&adapter.template).is_file() {
-                errors.push(format!(
-                    "capabilities: {label}: adapter template `{}` does not exist",
-                    adapter.template
-                ));
+            } else {
+                check_relative(
+                    &format!("{label}: adapter template"),
+                    &adapter.template,
+                    errors,
+                );
+                if safe_relative(&adapter.template) && !project.path(&adapter.template).is_file() {
+                    errors.push(format!(
+                        "capabilities: {label}: adapter template `{}` does not exist",
+                        adapter.template
+                    ));
+                }
             }
             if adapter.project.is_none() && adapter.global.is_none() {
                 errors.push(format!(
@@ -228,6 +283,12 @@ impl Capability {
                 project_destinations.insert(destination.as_str());
             }
             if let Some(destination) = &adapter.global {
+                if !self.global_root.status.is_verified() {
+                    errors.push(format!(
+                        "capabilities: {label}: adapter `{}` global destination requires a verified global_root",
+                        adapter.template
+                    ));
+                }
                 check_relative(
                     &format!("{label}: adapter `{}` global", adapter.template),
                     destination,
@@ -251,6 +312,11 @@ impl Capability {
         }
 
         self.skills.validate(label, errors);
+        if self.skills.global.is_some() && !self.global_root.status.is_verified() {
+            errors.push(format!(
+                "capabilities: {label}: skills.global requires a verified global_root"
+            ));
+        }
         self.global_root.validate(label, errors);
         self.hook.validate(label, &project_destinations, errors);
         self.mcp.validate(label, errors);
@@ -342,6 +408,12 @@ impl GlobalRoot {
         if !self.status.is_verified() {
             return None;
         }
+        // Refuse an escaping `join` even when the matrix was not validated.
+        if let Some(join) = &self.join
+            && !safe_relative(join)
+        {
+            return None;
+        }
         if let Some(name) = &self.env
             && let Some(value) = var(name)
         {
@@ -351,6 +423,9 @@ impl GlobalRoot {
             });
         }
         let default = self.default.as_deref()?;
+        if !safe_root(default) {
+            return None;
+        }
         Some(expand_home(default, home))
     }
 
@@ -358,9 +433,9 @@ impl GlobalRoot {
         match self.status {
             Verification::Verified => match &self.default {
                 Some(default) if !default.trim().is_empty() => {
-                    if !(default.starts_with('~') || Path::new(default).is_absolute()) {
+                    if !safe_root(default) {
                         errors.push(format!(
-                            "capabilities: {label}: global_root.default must start with `~` or be absolute"
+                            "capabilities: {label}: global_root.default must be `~`, start with `~/` or be absolute, without `..` (got `{default}`)"
                         ));
                     }
                 }
@@ -376,10 +451,13 @@ impl GlobalRoot {
                 }
             }
         }
-        if self.join.is_some() && self.env.is_none() {
-            errors.push(format!(
-                "capabilities: {label}: global_root.join requires global_root.env"
-            ));
+        if let Some(join) = &self.join {
+            if self.env.is_none() {
+                errors.push(format!(
+                    "capabilities: {label}: global_root.join requires global_root.env"
+                ));
+            }
+            check_relative(&format!("{label}: global_root.join"), join, errors);
         }
     }
 }
@@ -511,6 +589,14 @@ pub struct DocReport {
 /// Write (or with `check`, verify) `docs/reference/agents.md`.
 pub fn write_doc(project: &Project, check: bool) -> Result<DocReport> {
     let capabilities = Capabilities::load(&project.path(CAPABILITIES_PATH))?;
+    // --check verifies the matrix itself, not only the generated document.
+    let errors = capabilities.validate(project);
+    if !errors.is_empty() {
+        anyhow::bail!(
+            "capabilities: invalid capability matrix:\n  - {}",
+            errors.join("\n  - ")
+        );
+    }
     let rendered = capabilities.render_markdown();
     let path = project.path(AGENTS_DOC_PATH);
     let current = fs::read_to_string(&path).ok();
@@ -549,14 +635,46 @@ fn expand_home(value: &str, home: &Path) -> PathBuf {
     }
 }
 
+/// A relative path that stays inside its root on Unix and Windows: no drive
+/// prefix, no rooted backslash/UNC path and no `..` component.
+pub(crate) fn safe_relative(value: &str) -> bool {
+    if value.trim().is_empty() || Path::new(value).is_absolute() {
+        return false;
+    }
+    let bytes = value.as_bytes();
+    let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if drive || value.starts_with('\\') {
+        return false;
+    }
+    !value.split(['/', '\\']).any(|part| part == "..")
+}
+
+/// `~`, `~/...` or an absolute path, without `..` and without a bare
+/// `~user` prefix (which is not expanded and would land in the cwd).
+fn safe_root(value: &str) -> bool {
+    if value == "~" {
+        return true;
+    }
+    let rest = if let Some(rest) = value.strip_prefix("~/") {
+        rest
+    } else if value.starts_with('~') {
+        return false;
+    } else if Path::new(value).is_absolute() {
+        value
+    } else {
+        return false;
+    };
+    !rest.is_empty() && !rest.split(['/', '\\']).any(|part| part == "..")
+}
+
 fn check_relative(label: &str, value: &str, errors: &mut Vec<String>) {
     if value.trim().is_empty() {
         errors.push(format!("capabilities: {label} must not be empty"));
         return;
     }
-    if Path::new(value).is_absolute() || value.split('/').any(|part| part == "..") {
+    if !safe_relative(value) {
         errors.push(format!(
-            "capabilities: {label} must be a relative path (got `{value}`)"
+            "capabilities: {label} must be a relative path without `..` or a Windows drive/root (got `{value}`)"
         ));
     }
 }
@@ -767,5 +885,179 @@ doc_url = "https://example.com"
             PathBuf::from("/home/demo/.claude")
         );
         assert_eq!(expand_home("/abs", home), PathBuf::from("/abs"));
+    }
+
+    #[test]
+    fn rejects_escaping_global_roots() {
+        let fixture = project_with_sources(Vec::new());
+        for (field, value) in [
+            ("default", "~/../escape"),
+            ("default", "~foo"),
+            ("join", "/tmp/escape"),
+        ] {
+            let mut capabilities = pack_matrix();
+            let root = &mut capabilities.targets[0].global_root;
+            match field {
+                "default" => root.default = Some(value.to_string()),
+                "join" => root.join = Some(value.to_string()),
+                _ => unreachable!(),
+            }
+            let errors = capabilities.validate(&fixture.project);
+            assert!(
+                errors.iter().any(|error| error.contains("global_root")),
+                "{field}={value}: {errors:?}"
+            );
+        }
+
+        // Resolution refuses an escaping default even without validation.
+        let mut capabilities = pack_matrix();
+        capabilities.targets[0].global_root.default = Some("~/../escape".to_string());
+        assert_eq!(
+            capabilities.targets[0]
+                .global_root
+                .resolve(Path::new("/home/demo"), |_| None),
+            None
+        );
+    }
+
+    #[test]
+    fn rejects_adapter_templates_outside_the_pack() {
+        let fixture = project_with_sources(Vec::new());
+        for template in ["/etc/passwd", "../secret.txt"] {
+            let mut capabilities = pack_matrix();
+            capabilities.targets[0].adapters[0].template = template.to_string();
+            let errors = capabilities.validate(&fixture.project);
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.contains("adapter template")
+                        && error.contains("relative path")),
+                "{template}: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_conflicting_adapter_destinations() {
+        let fixture = project_with_sources(Vec::new());
+
+        // Same target: two templates would write AGENTS.md.
+        let mut capabilities = pack_matrix();
+        let amp = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "amp")
+            .unwrap();
+        amp.adapters.push(AdapterTemplate {
+            template: "adapters/CLAUDE.md".to_string(),
+            project: Some("AGENTS.md".to_string()),
+            global: None,
+        });
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("duplicate project destination `AGENTS.md`")),
+            "{errors:?}"
+        );
+
+        // Across targets: amp would clobber opencode's AGENTS.md.
+        let mut capabilities = pack_matrix();
+        let amp = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "amp")
+            .unwrap();
+        amp.adapters[0].template = "adapters/CLAUDE.md".to_string();
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("duplicate project destination `AGENTS.md`")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_windows_paths() {
+        let fixture = project_with_sources(Vec::new());
+        for value in [r"C:\evil\rust-sync.md", r"..\evil\rust-sync.md"] {
+            for field in ["template", "project"] {
+                let mut capabilities = pack_matrix();
+                let adapter = &mut capabilities.targets[0].adapters[0];
+                match field {
+                    "template" => adapter.template = value.to_string(),
+                    "project" => adapter.project = Some(value.to_string()),
+                    _ => unreachable!(),
+                }
+                let errors = capabilities.validate(&fixture.project);
+                assert!(
+                    errors.iter().any(|error| error.contains("relative path")),
+                    "{field}={value}: {errors:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_global_capabilities_without_a_global_root() {
+        let fixture = project_with_sources(Vec::new());
+
+        let mut capabilities = pack_matrix();
+        let zed = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "zed")
+            .unwrap();
+        zed.adapters[0].global = Some("rules.md".to_string());
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("requires a verified global_root")),
+            "{errors:?}"
+        );
+
+        let mut capabilities = pack_matrix();
+        let zed = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "zed")
+            .unwrap();
+        zed.skills = SkillsDirs {
+            status: Verification::Verified,
+            project: None,
+            global: Some("skills".to_string()),
+        };
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("requires a verified global_root")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn capabilities_check_validates_the_matrix_before_the_doc() {
+        for (from, to, expected) in [
+            (
+                r#"name = "opencode""#,
+                r#"name = "nope""#,
+                "unknown target `nope`",
+            ),
+            (
+                r#"verified_at = "2026-12-13""#,
+                r#"verified_at = "bad""#,
+                "YYYY-MM-DD",
+            ),
+        ] {
+            let fixture = project_with_sources(Vec::new());
+            let path = fixture.project.path(CAPABILITIES_PATH);
+            let text = fs::read_to_string(&path).unwrap().replace(from, to);
+            fs::write(&path, text).unwrap();
+            let err = write_doc(&fixture.project, true).unwrap_err().to_string();
+            assert!(err.contains(expected), "{expected}: {err}");
+        }
     }
 }
