@@ -39,6 +39,22 @@ strongest first:
 | 0 `mention` | the expected terms only appear in the answer text | answer |
 | -1 `none` | nothing found | |
 
+Evidence is read only from structural sources: a JSON tool-call event in the
+agent trace (a tool-event marker, a `skill`/`get_skill`/`route_and_load` tool
+name and the id in its arguments) or the sentinel file. Free text from the
+model - "I loaded rust-async", `[skill] rust-async`, "I will NOT call
+`get_skill`" - never counts, even when it sits inside a JSON text event. The
+sentinel is a plain-text file with one record per line:
+
+```text
+attach skill <skill-id>
+mcp <tool> <skill-id>
+```
+
+Hooks and MCP stubs can append to it. The stock OpenCode plugin does not write
+it, so the `hook` arm is only deterministic when the trace exposes the tool
+call or when the hook writes the sentinel.
+
 A positive probe passes only with evidence >= 2: the skill must actually have
 been loaded. Mentioning a skill in the answer is never success. `expect` terms
 that name an installed skill are the ids that must be evidenced; every
@@ -90,16 +106,20 @@ sandbox:
 
 Every arm is scored the same way, so `--arm baseline --arm hook` is a paired
 experiment: for each probe and repeat the harness compares the two arms and
-runs an exact McNemar test on the discordant pairs (three decimals; above 60
-discordant pairs a continuity-corrected normal decision is printed instead).
+runs an exact McNemar test on the discordant pairs: five printed decimals and
+an exact 0.05 decision up to 60 discordant pairs; above that the harness uses
+awk doubles when available and reports the p-value as unavailable otherwise
+(never a misleading `1.000`/`0.000`).
 
 ### Statistics and reports
 
-`--repeat N` runs every probe N times per arm and writes one transcript per
-run (`<agent>-<probe>-<arm>-runN.md`). For every probe/arm the report includes
+`--repeat N` (decimal, `008` is 8, capped at 100000) runs every probe N times
+per arm and writes one transcript per run (`<agent>-<probe>-<arm>-runN.md`). For every probe/arm the report includes
 `n`, the number of passes, the median, the range and the 95% Wilson score
 interval, computed with integer fixed-point arithmetic so the harness keeps no
-new dependency. With an even number of runs a tie is a `0.5` median and counts
+new dependency. Bounds are floored to three decimals on both ends (e.g.
+1500/3000 -> `0.482 0.517`) and the square root is scaled adaptively, so large
+n cannot overflow int64. With an even number of runs a tie is a `0.5` median and counts
 as FAIL (no strict majority). `summary.md` and `summary.json` (agent, CLI
 version, model, arms, per-probe stats, totals, McNemar comparisons and the
 negative-probe attachment counts) are written to

@@ -150,6 +150,37 @@ trim() {
     printf '%s' "$s"
 }
 
+# Validate --repeat (decimal, no octal, bounded) and set REPEAT_VALUE.
+parse_repeat() {
+    local raw=$1 digits
+    case "$raw" in
+        '' | *[!0-9]*) die "--repeat needs a positive integer, got: $raw" ;;
+    esac
+    digits=$raw
+    while [ ${#digits} -gt 1 ] && [ "${digits#0}" != "$digits" ]; do
+        digits=${digits#0}
+    done
+    if [ ${#digits} -gt 6 ] || [ "$digits" -gt 100000 ]; then
+        die "--repeat is too large (max 100000), got: $raw"
+    fi
+    REPEAT_VALUE=$((10#$raw))
+    [ "$REPEAT_VALUE" -ge 1 ] || die "--repeat needs a positive integer, got: $raw"
+}
+
+# Trim a frontmatter list value and unwrap the YAML flow form [a, b].
+normalize_list() {
+    local v
+    v=$(trim "$1")
+    case "$v" in
+        '['*']')
+            v=${v#\[}
+            v=${v%\]}
+            v=$(trim "$v")
+            ;;
+    esac
+    printf '%s' "$v"
+}
+
 shell_quote() {
     local s=$1
     s=${s//\'/\'\\\'\'}
@@ -202,10 +233,13 @@ parse_probe() {
     PROBE_EXPECT=""
     PROBE_FORBID=""
     PROBE_PROMPT=""
-    if [ "$(head -n 1 "$file")" != "---" ]; then
+    line=$(head -n 1 "$file")
+    line=${line%$'\r'}
+    if [ "$line" != "---" ]; then
         die "$file: probe must start with a --- frontmatter block"
     fi
     while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%$'\r'}
         if [ "$fm_done" -eq 0 ]; then
             if [ "$line" = "---" ]; then
                 if [ "$in_fm" -eq 0 ]; then
@@ -217,8 +251,8 @@ parse_probe() {
             fi
             if [ "$in_fm" -eq 1 ]; then
                 case "$line" in
-                    expect:*) PROBE_EXPECT=$(trim "${line#expect:}") ;;
-                    forbid:*) PROBE_FORBID=$(trim "${line#forbid:}") ;;
+                    expect:*) PROBE_EXPECT=$(normalize_list "${line#expect:}") ;;
+                    forbid:*) PROBE_FORBID=$(normalize_list "${line#forbid:}") ;;
                 esac
             fi
         else
@@ -256,26 +290,46 @@ isqrt() {
 #   A = 1250*k*n + 2401*n
 #   B = n * (2500*k*(n-k) + 2401*n)
 #   C = 2*n*(625*n + 2401)
-wilson_lower_milli() {
-    local k=$1 n=$2 a b c num sqrt_b
+# The square root is scaled adaptively (scale = 10^d) so B * scale^2 always
+# fits in int64, which keeps large n exact instead of wrapping around.
+# Sets WILSON_LOWER (thousandths, floored) and WILSON_REMAINDER (1 when the
+# exact bound has a fractional part beyond the printed precision).
+wilson_lower_parts() {
+    local k=$1 n=$2 a b c scale max_sq sqrt_scaled sqrt_b_milli num
+    max_sq=9000000000000000000
+    WILSON_LOWER=0
+    WILSON_REMAINDER=0
     if [ "$n" -le 0 ]; then
-        printf '0'
         return
     fi
     a=$((1250 * k * n + 2401 * n))
     b=$((n * (2500 * k * (n - k) + 2401 * n)))
     c=$((2 * n * (625 * n + 2401)))
-    sqrt_b=$(isqrt $((b * 1000000)))
-    num=$((a * 1000 - 49 * sqrt_b))
+    scale=1000000
+    while [ "$scale" -gt 1 ] && [ "$b" -gt $((max_sq / (scale * scale))) ]; do
+        scale=$((scale / 10))
+    done
+    sqrt_scaled=$(isqrt $((b * scale * scale)))
+    sqrt_b_milli=$((sqrt_scaled * 1000 / scale))
+    num=$((a * 1000 - 49 * sqrt_b_milli))
     [ "$num" -lt 0 ] && num=0
-    printf '%s' $((num / c))
+    WILSON_LOWER=$((num / c))
+    if [ $((num % c)) -ne 0 ]; then
+        WILSON_REMAINDER=1
+    fi
 }
 
-# Print "lower upper" (thousandths) for the Wilson 95% interval of k/n.
+# Print "lower upper" (thousandths, floored) for the Wilson 95% interval of
+# k/n. The upper bound is the floor of 1 - lower(n-k, n).
 wilson_interval() {
     local k=$1 n=$2 lower upper
-    lower=$(wilson_lower_milli "$k" "$n")
-    upper=$((1000 - $(wilson_lower_milli $((n - k)) "$n")))
+    wilson_lower_parts "$k" "$n"
+    lower=$WILSON_LOWER
+    wilson_lower_parts $((n - k)) "$n"
+    upper=$((1000 - WILSON_LOWER))
+    if [ "$WILSON_REMAINDER" -ne 0 ]; then
+        upper=$((upper - 1))
+    fi
     printf '%d.%03d %d.%03d' $((lower / 1000)) $((lower % 1000)) \
         $((upper / 1000)) $((upper % 1000))
 }
@@ -334,49 +388,80 @@ range_of() {
     printf '%s..%s' "$min" "$max"
 }
 
-# Exact two-sided McNemar p-value for b/c discordant pairs, printed with three
-# decimals. Exact for b+c <= 60 (64-bit binomial coefficients); above that a
-# continuity-corrected normal decision is printed instead.
-mcnemar_exact() {
-    local b=$1 c=$2 m s i term sum num denom q p_milli d
+# Exact two-sided McNemar p-value for b/c discordant pairs. Sets MCN_P
+# (five decimals, truncated) and MCN_SIG (yes/no at alpha = 0.05).
+# Integer arithmetic is exact up to m = 60; above that awk doubles are used
+# (15 significant digits, enough for five printed decimals). If awk is not
+# available the p-value is reported as unavailable instead of a fake number.
+mcnemar_stats() {
+    local b=$1 c=$2 m s i term sum num denom half rem5 digit rem digits
     m=$((b + c))
-    if [ "$m" -eq 0 ]; then
-        printf '1.000'
-        return
-    fi
+    MCN_P="1.00000"
+    MCN_SIG="no"
+    [ "$m" -gt 0 ] || return 0
     s=$b
     [ "$c" -lt "$s" ] && s=$c
-    if [ "$m" -gt 60 ]; then
-        d=$((b - c))
-        [ "$d" -lt 0 ] && d=$((-d))
-        if [ $(((d - 1) * (d - 1) * 625)) -ge $((2401 * m)) ]; then
-            printf '0.000 (normal approx)'
-        else
-            printf '1.000 (normal approx)'
+    if [ "$m" -le 60 ]; then
+        term=1
+        sum=1
+        i=0
+        while [ "$i" -lt "$s" ]; do
+            i=$((i + 1))
+            term=$((term * (m - i + 1) / i))
+            sum=$((sum + term))
+        done
+        num=$((2 * sum))
+        denom=$((1 << m))
+        if [ "$num" -ge "$denom" ]; then
+            return 0
         fi
-        return
+        # Reduce by powers of two so the decimal long division cannot overflow.
+        while [ $((num % 2)) -eq 0 ]; do
+            num=$((num / 2))
+            denom=$((denom / 2))
+        done
+        half=$((denom / 2))
+        digits=""
+        rem=$num
+        i=0
+        while [ "$i" -lt 5 ]; do
+            rem5=$((rem * 5))
+            digit=$((rem5 / half))
+            rem=$(((rem5 % half) * 2))
+            digits="$digits$digit"
+            i=$((i + 1))
+        done
+        if [ "$digits" = "00000" ] && [ "$rem" -ne 0 ]; then
+            MCN_P="<0.00001"
+            MCN_SIG="yes"
+            return 0
+        fi
+        MCN_P="0.$digits"
+        if [ $((10#$digits)) -lt 5000 ]; then
+            MCN_SIG="yes"
+        elif [ $((10#$digits)) -eq 5000 ] && [ "$rem" -eq 0 ]; then
+            MCN_SIG="yes"
+        fi
+        return 0
     fi
-    term=1
-    sum=1
-    i=0
-    while [ "$i" -lt "$s" ]; do
-        i=$((i + 1))
-        term=$((term * (m - i + 1) / i))
-        sum=$((sum + term))
-    done
-    num=$((2 * sum))
-    denom=$((1 << m))
-    if [ "$num" -ge "$denom" ]; then
-        printf '1.000'
-        return
-    fi
-    if [ "$m" -ge 10 ]; then
-        q=$((num >> (m - 10)))
+    if command -v awk >/dev/null 2>&1; then
+        # shellcheck disable=SC2046 # intentional split of "<p> <significant>"
+        set -- $(awk -v b="$b" -v c="$c" 'BEGIN {
+            m = b + c; s = (b < c ? b : c); l2 = log(2); lc = 0; sum = 0
+            for (i = 0; i <= s; i++) {
+                if (i > 0) lc += log(m - i + 1) - log(i)
+                sum += exp(lc - m * l2)
+            }
+            p = 2 * sum
+            if (p > 1) p = 1
+            printf "%.5f %s", p, (p <= 0.05 ? "yes" : "no")
+        }')
+        MCN_P=$1
+        MCN_SIG=$2
     else
-        q=$((num << (10 - m)))
+        MCN_P="unavailable"
+        MCN_SIG="unknown"
     fi
-    p_milli=$((q * 1000 / 1024))
-    printf '%d.%03d' $((p_milli / 1000)) $((p_milli % 1000))
 }
 
 # ---------------------------------------------------------------------------
@@ -624,14 +709,30 @@ render_command() {
 # Evidence
 # ---------------------------------------------------------------------------
 
-# Text before the answer's "## Routing" marker: agent trace only.
-trace_text() {
-    local transcript=$1
-    if grep -q -F -- '## Routing' "$transcript"; then
-        sed -n '1,/## Routing/{ /## Routing/q; p; }' "$transcript"
-    else
-        cat "$transcript"
-    fi
+# First JSON string value of a key in one line, e.g. "name":"Skill" -> Skill.
+json_first_string() {
+    local line=$1 key=$2
+    printf '%s\n' "$line" |
+        grep -o "\"$key\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" |
+        head -n 1 |
+        sed 's/.*"\([^"]*\)"$/\1/' || true
+}
+
+# A line is a tool event when it carries a tool-call marker. Plain assistant
+# text ("I will call get_skill ...") is not a tool event.
+is_tool_event() {
+    local line=$1
+    case "$line" in
+        *'"type":"tool_use"'*|*'"type": "tool_use"'*|\
+        *'"type":"tool_call"'*|*'"type": "tool_call"'*|\
+        *'"type":"function_call"'*|*'"type": "function_call"'*|\
+        *'"type":"mcp_tool_call"'*|*'"type": "mcp_tool_call"'*|\
+        *'"type":"tool"'*|*'"type": "tool"'*|\
+        *'"tool":'*)
+            return 0
+            ;;
+    esac
+    return 1
 }
 
 # Answer text: from "## Routing" to EOF, or the whole transcript.
@@ -675,36 +776,41 @@ sentinel_has() {
     return 1
 }
 
-# Whether a trace line shows an attach/mcp call for one id.
+# Whether a structured tool-call event in the trace evidences attach/mcp for
+# one id. Only JSON tool events count: free text written by the model can
+# never satisfy this, even if it claims to have loaded a skill.
 trace_has() {
-    local transcript=$1 kind=$2 id=$3 line lower id_lc rc=1
+    local transcript=$1 kind=$2 id=$3 line stripped tool tool_lc id_lc
     id_lc=$(printf '%s' "$id" | tr '[:upper:]' '[:lower:]')
     while IFS= read -r line; do
-        lower=$(printf '%s' "$line" | tr '[:upper:]' '[:lower:]')
-        case "$lower" in
-            *"$id_lc"*) ;;
+        stripped=${line#"${line%%[![:space:]]*}"}
+        case "$stripped" in
+            '{'*) ;;
             *) continue ;;
         esac
+        is_tool_event "$line" || continue
+        tool=$(json_first_string "$line" tool)
+        if [ -z "$tool" ]; then
+            tool=$(json_first_string "$line" name)
+        fi
+        [ -n "$tool" ] || continue
+        tool_lc=$(printf '%s' "$tool" | tr '[:upper:]' '[:lower:]')
         case "$kind" in
             attach)
-                case "$lower" in
-                    *'"name":"skill"'*|*'"name": "skill"'*|*'"tool":"skill"'*|*'"tool": "skill"'*|*skill\(*|*'[skill]'*|*'skill:'*|*'skill ->'*|*'skill →'*|*'skills":['*|*'skills: ['*|*attached*skill*|*skill*attached*)
-                        rc=0
-                        break
-                        ;;
-                esac
+                [ "$tool_lc" = skill ] || continue
                 ;;
             mcp)
-                case "$lower" in
-                    *get_skill*|*route_and_load*)
-                        rc=0
-                        break
-                        ;;
+                case "$tool_lc" in
+                    *get_skill*|*route_and_load*) ;;
+                    *) continue ;;
                 esac
                 ;;
         esac
-    done < <(trace_text "$transcript")
-    return "$rc"
+        if printf '%s' "$line" | grep -qE "(^|[^a-z0-9_-])$id_lc([^a-z0-9_-]|$)"; then
+            return 0
+        fi
+    done <"$transcript"
+    return 1
 }
 
 attach_evidenced() {
@@ -769,7 +875,10 @@ rule_in_context() {
             fi
         done
         [ "$referenced" -eq 1 ] || continue
-        if grep -q -F -- "$id" "$router" && [ -d "${router%/rust-super-skills/SKILL.md}/$id" ]; then
+        # Only a real routing-table row counts: a `related:` frontmatter entry
+        # or a prose mention of the id is not a routing rule.
+        if [ -d "${router%/rust-super-skills/SKILL.md}/$id" ] &&
+            grep -E '^[[:space:]]*\|' "$router" | grep -q -F -- "$id"; then
             found=1
         fi
     done
@@ -922,6 +1031,10 @@ write_mcp_stub() {
 # Minimal MCP stdio server used by probe-agents.sh --arm mcp.
 # Exposes get_skill and route_and_load and records every call in
 # .probe/activations.jsonl as: mcp <tool> <skill-id>
+#
+# Requests are parsed as JSON-RPC: the id is echoed with its original JSON
+# type and the skill comes only from the call arguments, never from an
+# arbitrary substring of the line.
 set -u
 log=.probe/activations.jsonl
 mkdir -p .probe
@@ -932,6 +1045,40 @@ catalog() {
     done
 }
 
+# First JSON string value of a key in $1.
+field() {
+    printf '%s\n' "$1" |
+        sed -n 's/.*"'"$2"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' |
+        head -n 1
+}
+
+# Raw JSON-RPC id (number or string) so the response keeps its JSON type.
+rpc_id() {
+    printf '%s\n' "$1" |
+        sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\|"[^"]*"\).*/\1/p' |
+        head -n 1
+}
+
+# Resolve the skill from explicit arguments, then from catalog ids that
+# appear in the arguments. Prints nothing when nothing can be resolved.
+resolve_skill() {
+    local args=$1 skill candidate
+    skill=$(field "$args" skill)
+    [ -n "$skill" ] || skill=$(field "$args" id)
+    if [ -n "$skill" ]; then
+        printf '%s' "$skill"
+        return
+    fi
+    for candidate in $(catalog); do
+        case "$args" in
+            *"$candidate"*)
+                printf '%s' "$candidate"
+                return
+                ;;
+        esac
+    done
+}
+
 respond() {
     printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"
 }
@@ -939,25 +1086,19 @@ respond() {
 while IFS= read -r line; do
     case "$line" in
         *'"method"'*'"initialize"'*)
-            id=$(printf '%s\n' "$line" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+            id=$(rpc_id "$line")
             respond "${id:-0}" '{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"probe-stub","version":"0.1.0"}}'
             ;;
         *'"method"'*'"tools/list"'*)
-            id=$(printf '%s\n' "$line" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+            id=$(rpc_id "$line")
             respond "${id:-0}" '{"tools":[{"name":"get_skill","description":"Load a skill by id","inputSchema":{"type":"object","properties":{"skill":{"type":"string"}},"required":["skill"]}},{"name":"route_and_load","description":"Route a task and load its skill","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}]}'
             ;;
         *'"method"'*'"tools/call"'*)
-            id=$(printf '%s\n' "$line" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
-            tool=$(printf '%s\n' "$line" | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-            skill=
-            for candidate in $(catalog); do
-                case "$line" in
-                    *"$candidate"*)
-                        skill=$candidate
-                        break
-                        ;;
-                esac
-            done
+            id=$(rpc_id "$line")
+            params=${line#*\"params\"}
+            tool=$(field "$params" name)
+            args=${params#*\"arguments\"}
+            skill=$(resolve_skill "$args")
             printf 'mcp %s %s\n' "${tool:-unknown}" "${skill:-unknown}" >>"$log"
             respond "${id:-0}" "{\"content\":[{\"type\":\"text\",\"text\":\"loaded ${skill:-nothing}\"}]}"
             ;;
@@ -1042,6 +1183,7 @@ arm_setup() {
             remove_instructions "$sandbox"
             [ -f "$sandbox/.opencode/plugins/rust-super-skills/index.js" ] ||
                 die "hook arm: the OpenCode plugin was not installed"
+            printf 'note: the stock OpenCode plugin writes no sentinel, so hook evidence is read from the JSON trace when the host exposes it (not deterministic)\n' >&2
             ;;
         mcp)
             remove_instructions "$sandbox"
@@ -1062,6 +1204,7 @@ print_arm_setup() {
             ;;
         hook)
             printf '# setup: remove adapter rules; keep the OpenCode plugin hook\n'
+            printf '# note: the stock plugin writes no sentinel; attach evidence needs a trace tool-call or .probe/activations.jsonl\n'
             ;;
         mcp)
             printf '# setup: remove adapter rules and host hooks; write the MCP stub config for %s in %s\n' "$agent" "$sandbox"
@@ -1247,7 +1390,7 @@ pair_counts() {
     PAIR_C=0
     PAIR_BOTH_PASS=0
     PAIR_BOTH_FAIL=0
-    for probe in $(unique_rec_probes); do
+    while IFS= read -r probe; do
         for ((run = 1; run <= repeat; run++)); do
             s1=$(lookup_score "$probe" "$ref" "$run")
             s2=$(lookup_score "$probe" "$treatment" "$run")
@@ -1265,7 +1408,7 @@ pair_counts() {
                 PAIR_C=$((PAIR_C + 1))
             fi
         done
-    done
+    done < <(unique_rec_probes)
 }
 
 reference_arm() {
@@ -1277,15 +1420,15 @@ reference_arm() {
 }
 
 append_comparisons() {
-    local ref treatment p
+    local ref treatment
     [ ${#arms[@]} -gt 1 ] || return 0
     ref=$(reference_arm)
     for treatment in "${arms[@]}"; do
         [ "$treatment" = "$ref" ] && continue
         pair_counts "$ref" "$treatment"
         [ "$PAIR_M" -gt 0 ] || continue
-        p=$(mcnemar_exact "$PAIR_B" "$PAIR_C")
-        summary_lines+=("mcnemar $ref vs $treatment: pairs=$PAIR_M both_pass=$PAIR_BOTH_PASS both_fail=$PAIR_BOTH_FAIL $ref-only=$PAIR_B $treatment-only=$PAIR_C p=$p")
+        mcnemar_stats "$PAIR_B" "$PAIR_C"
+        summary_lines+=("mcnemar $ref vs $treatment: pairs=$PAIR_M both_pass=$PAIR_BOTH_PASS both_fail=$PAIR_BOTH_FAIL $ref-only=$PAIR_B $treatment-only=$PAIR_C p=$MCN_P significant=$MCN_SIG")
     done
 }
 
@@ -1321,7 +1464,7 @@ probe_expect() {
 }
 
 json_report() {
-    local first probe arm i j levels runs arm_first run_first ref treatment p
+    local first probe arm i j levels runs arm_first run_first ref treatment
     printf '{\n'
     printf '  "schema": "probe-report/v2",\n'
     printf '  "timestamp": "%s",\n' "$(json_escape "${timestamp:-dry-run}")"
@@ -1351,7 +1494,7 @@ json_report() {
 
     printf '  "probes": [\n'
     first=1
-    for probe in $(unique_rec_probes); do
+    while IFS= read -r probe; do
         if [ "$first" -eq 0 ]; then
             printf ',\n'
         fi
@@ -1387,7 +1530,7 @@ json_report() {
             printf '%s], "runs": [%s]}' "$levels" "$runs"
         done
         printf ']}'
-    done
+    done < <(unique_rec_probes)
     printf '\n  ],\n'
 
     printf '  "totals": ['
@@ -1412,20 +1555,20 @@ json_report() {
             [ "$treatment" = "$ref" ] && continue
             pair_counts "$ref" "$treatment"
             [ "$PAIR_M" -gt 0 ] || continue
-            p=$(mcnemar_exact "$PAIR_B" "$PAIR_C")
+            mcnemar_stats "$PAIR_B" "$PAIR_C"
             if [ "$first" -eq 0 ]; then
                 printf ', '
             fi
             first=0
-            printf '{"reference": "%s", "treatment": "%s", "pairs": %s, "both_pass": %s, "both_fail": %s, "reference_only": %s, "treatment_only": %s, "mcnemar_p": "%s"}' \
-                "$(json_escape "$ref")" "$(json_escape "$treatment")" "$PAIR_M" "$PAIR_BOTH_PASS" "$PAIR_BOTH_FAIL" "$PAIR_B" "$PAIR_C" "$p"
+            printf '{"reference": "%s", "treatment": "%s", "pairs": %s, "both_pass": %s, "both_fail": %s, "reference_only": %s, "treatment_only": %s, "mcnemar_p": "%s", "significant": "%s"}' \
+                "$(json_escape "$ref")" "$(json_escape "$treatment")" "$PAIR_M" "$PAIR_BOTH_PASS" "$PAIR_BOTH_FAIL" "$PAIR_B" "$PAIR_C" "$MCN_P" "$MCN_SIG"
         done
     fi
     printf '],\n'
 
     printf '  "negative": ['
     first=1
-    for probe in $(unique_rec_probes); do
+    while IFS= read -r probe; do
         [ -z "$(probe_expect "$probe")" ] || continue
         for arm in "${arms[@]}"; do
             if [ "$first" -eq 0 ]; then
@@ -1445,7 +1588,7 @@ json_report() {
             done
             printf ']}'
         done
-    done
+    done < <(unique_rec_probes)
     printf ']\n'
     printf '}\n'
 }
@@ -1559,10 +1702,19 @@ EOF
     check_eq "frontmatter forbid" "$PROBE_FORBID" "rust-data"
     check_eq "frontmatter prompt" "$PROBE_PROMPT" "Prompt body."
 
+    printf -- '---\r\nexpect: [dioxus, rust-web]\r\nforbid: [rust-data]\r\n---\r\nPrompt body.\r\n' >"$tmp/crlf.md"
+    parse_probe "$tmp/crlf.md"
+    check_eq "CRLF expect flow list" "$PROBE_EXPECT" "dioxus, rust-web"
+    check_eq "CRLF forbid flow list" "$PROBE_FORBID" "rust-data"
+    check_eq "CRLF prompt" "$PROBE_PROMPT" "Prompt body."
+
     # Fake sandbox with an installed router and one domain skill.
     mkdir -p "$tmp/sandbox/.rust-super-skills/skills/rust-super-skills" \
         "$tmp/sandbox/.rust-super-skills/skills/rust-async"
-    printf '| async | rust-async |\n' >"$tmp/sandbox/.rust-super-skills/skills/rust-super-skills/SKILL.md"
+    {
+        printf -- '---\nrelated: [rust-async]\n---\n'
+        printf "| Tokio, futures | \`rust-async\` |\n"
+    } >"$tmp/sandbox/.rust-super-skills/skills/rust-super-skills/SKILL.md"
     printf 'rust-async\n' >"$tmp/sandbox/.rust-super-skills/skills/rust-async/SKILL.md"
     printf 'Read .rust-super-skills/skills/rust-super-skills/SKILL.md\n' >"$tmp/sandbox/AGENTS.md"
     mkdir -p "$tmp/no-rules"
@@ -1593,13 +1745,30 @@ EOF
 No Rust skill applies; this is Python.
 EOF
     cat >"$tmp/negative-attach.md" <<'EOF'
-{"name":"Skill","input":{"skill":"rust-async"}}
+{"type":"tool_use","name":"Skill","input":{"skill":"rust-async"}}
 ## Routing
 No Rust skill applies.
+EOF
+    cat >"$tmp/deceptive.md" <<'EOF'
+## Routing
+I should attach the rust-async skill: [skill] rust-async, skill(rust-async),
+"skills":[rust-async], attached skill rust-async. Then I will call the skill tool.
+EOF
+    cat >"$tmp/deceptive-mcp.md" <<'EOF'
+## Routing
+I will NOT call get_skill or route_and_load for rust-async; this is just prose.
+EOF
+    cat >"$tmp/deceptive-json.md" <<'EOF'
+{"type":"text","text":"I will call get_skill for rust-async and attach [skill] rust-async"}
+## Routing
+A JSON text event is still not a tool call: rust-async, tokio.
 EOF
 
     check_score "mention only is not success" 1 "$tmp/mention.md" "$tmp/sandbox" "rust-async, tokio" ""
     check_score "mention without a rule is not success" 1 "$tmp/mention.md" "$tmp/no-rules" "rust-async, tokio" ""
+    check_score "free-text skill claims are not evidence" 1 "$tmp/deceptive.md" "$tmp/sandbox" "rust-async" ""
+    check_score "free-text mcp claims are not evidence" 1 "$tmp/deceptive-mcp.md" "$tmp/sandbox" "rust-async" ""
+    check_score "json text event is not a tool call" 1 "$tmp/deceptive-json.md" "$tmp/sandbox" "rust-async, tokio" ""
     check_score "skill tool attach passes" 0 "$tmp/attach.md" "$tmp/sandbox" "rust-async, tokio" "rust-web"
     check_score "mcp get_skill passes" 0 "$tmp/mcp.md" "$tmp/sandbox" "rust-async, tokio" ""
     check_score "forbidden term in the answer fails" 1 "$tmp/attach.md" "$tmp/sandbox" "rust-async" "rust-async"
@@ -1621,20 +1790,123 @@ EOF
     check_eq "range" "$(range_of 1 0 1)" "0..1"
     check_eq "isolation none always available" "$(isolation_available none && printf yes)" "yes"
 
-    # Wilson 95%: 10/10 -> 0.722, 14/14 -> 0.784, 29/29 -> 0.883.
+    # Wilson 95%, floored on both ends. Small n: the issue fixtures.
     check_eq "wilson 10/10" "$(wilson_interval 10 10)" "0.722 1.000"
     check_eq "wilson 14/14" "$(wilson_interval 14 14)" "0.784 1.000"
     check_eq "wilson 29/29" "$(wilson_interval 29 29)" "0.883 1.000"
-    check_eq "wilson 0/10" "$(wilson_interval 0 10)" "0.000 0.278"
-    check_eq "wilson 5/10" "$(wilson_interval 5 10)" "0.236 0.764"
+    check_eq "wilson 0/10" "$(wilson_interval 0 10)" "0.000 0.277"
+    check_eq "wilson 5/10" "$(wilson_interval 5 10)" "0.236 0.763"
+    check_eq "wilson 1/2" "$(wilson_interval 1 2)" "0.094 0.905"
+    # Large n: regression fixtures for the int64 overflow (values from the
+    # exact Wilson formula, floored).
+    check_eq "wilson 1500/3000" "$(wilson_interval 1500 3000)" "0.482 0.517"
+    check_eq "wilson 1234/2500" "$(wilson_interval 1234 2500)" "0.474 0.513"
+    check_eq "wilson 10000/10000" "$(wilson_interval 10000 10000)" "0.999 1.000"
 
-    # Exact McNemar: (0,5) -> 0.062, (1,5) -> 0.218, (2,8) -> 0.109.
-    check_eq "mcnemar no pairs" "$(mcnemar_exact 0 0)" "1.000"
-    check_eq "mcnemar 0/5" "$(mcnemar_exact 0 5)" "0.062"
-    check_eq "mcnemar 1/5" "$(mcnemar_exact 1 5)" "0.218"
-    check_eq "mcnemar 2/8" "$(mcnemar_exact 2 8)" "0.109"
-    check_eq "mcnemar symmetric" "$(mcnemar_exact 5 5)" "1.000"
-    check_eq "mcnemar one discordant" "$(mcnemar_exact 0 1)" "1.000"
+    # Exact McNemar with five printed decimals and an exact 0.05 decision.
+    mcnemar_stats 0 0
+    check_eq "mcnemar no pairs" "$MCN_P" "1.00000"
+    mcnemar_stats 0 5
+    check_eq "mcnemar 0/5" "$MCN_P" "0.06250"
+    mcnemar_stats 5 5
+    check_eq "mcnemar symmetric" "$MCN_P" "1.00000"
+    mcnemar_stats 0 20
+    check_eq "mcnemar 0/20 underflows the display" "$MCN_P" "<0.00001"
+    check_eq "mcnemar 0/20 is significant" "$MCN_SIG" "yes"
+    # (10,22) is 0.050102: it must not cross below 0.05 when printed.
+    mcnemar_stats 10 22
+    check_eq "mcnemar 10/22 p" "$MCN_P" "0.05010"
+    check_eq "mcnemar 10/22 is not significant" "$MCN_SIG" "no"
+    # (25,42) has m > 60 and p = 0.049800: exact enough to stay significant.
+    mcnemar_stats 25 42
+    check_eq "mcnemar 25/42 p" "$MCN_P" "0.04980"
+    check_eq "mcnemar 25/42 is significant" "$MCN_SIG" "yes"
+    mcnemar_stats 30 40
+    check_eq "mcnemar 30/40 p" "$MCN_P" "0.28198"
+    check_eq "mcnemar 30/40 is not significant" "$MCN_SIG" "no"
+
+    # Repeat parsing is decimal and bounded (no octal, no int64 wrap).
+    parse_repeat 008
+    check_eq "repeat 008 is decimal 8" "$REPEAT_VALUE" "8"
+    parse_repeat 010
+    check_eq "repeat 010 is decimal 10" "$REPEAT_VALUE" "10"
+    if (parse_repeat 99999999999999999999) >/dev/null 2>&1; then
+        printf 'selftest FAIL: repeat overflow accepted\n' >&2
+        self_test_failed=1
+    else
+        printf 'selftest ok: repeat overflow rejected\n'
+    fi
+    if (parse_repeat 0) >/dev/null 2>&1; then
+        printf 'selftest FAIL: repeat 0 accepted\n' >&2
+        self_test_failed=1
+    else
+        printf 'selftest ok: repeat 0 rejected\n'
+    fi
+
+    # The rule must be a routing-table row, not `related:` frontmatter.
+    mkdir -p "$tmp/rule-sandbox/.rust-super-skills/skills/rust-super-skills" \
+        "$tmp/rule-sandbox/.rust-super-skills/skills/rust-async"
+    printf -- '---\nrelated: [rust-async]\n---\n# Router\n' >"$tmp/rule-sandbox/.rust-super-skills/skills/rust-super-skills/SKILL.md"
+    printf 'Read .rust-super-skills/skills/rust-super-skills/SKILL.md\n' >"$tmp/rule-sandbox/AGENTS.md"
+    check_eq "related frontmatter is not a routing rule" \
+        "$(rule_in_context "$tmp/rule-sandbox" rust-async && printf yes || printf no)" "no"
+    printf "| Tokio | \`rust-async\` |\n" >>"$tmp/rule-sandbox/.rust-super-skills/skills/rust-super-skills/SKILL.md"
+    check_eq "routing table row is a rule" \
+        "$(rule_in_context "$tmp/rule-sandbox" rust-async && printf yes || printf no)" "yes"
+
+    # MCP stub: JSON-RPC id types are echoed and the skill comes from the
+    # arguments, never from another substring of the line.
+    write_mcp_stub >"$tmp/mcp-stub.sh"
+    mkdir -p "$tmp/mcp-sandbox/.rust-super-skills/skills/rust-async" \
+        "$tmp/mcp-sandbox/.rust-super-skills/skills/rust-web"
+    mcp_out=$(cd "$tmp/mcp-sandbox" && printf '%s\n%s\n' \
+        '{"jsonrpc":"2.0","id":"req-1","method":"tools/call","params":{"name":"get_skill","arguments":{"skill":"rust-async"}}}' \
+        '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_skill","arguments":{"skill":"rust-web"},"note":"rust-async"}}' |
+        sh "$tmp/mcp-stub.sh")
+    case "$mcp_out" in
+        *'"id":"req-1"'*) printf 'selftest ok: mcp stub echoes a string id\n' ;;
+        *)
+            printf 'selftest FAIL: mcp stub did not echo the string id: %s\n' "$mcp_out" >&2
+            self_test_failed=1
+            ;;
+    esac
+    case "$mcp_out" in
+        *'"id":7'*) printf 'selftest ok: mcp stub echoes a numeric id\n' ;;
+        *)
+            printf 'selftest FAIL: mcp stub did not echo the numeric id: %s\n' "$mcp_out" >&2
+            self_test_failed=1
+            ;;
+    esac
+    check_eq "mcp stub attributes the argument skill" \
+        "$(sed -n '1p' "$tmp/mcp-sandbox/.probe/activations.jsonl")" "mcp get_skill rust-async"
+    check_eq "mcp stub ignores unrelated substrings" \
+        "$(sed -n '2p' "$tmp/mcp-sandbox/.probe/activations.jsonl")" "mcp get_skill rust-web"
+
+    # Probe names with spaces must not be word-split in the JSON report.
+    rec_probe=("space probe" "space probe")
+    rec_arm=(rule rule)
+    rec_run=(1 2)
+    rec_score=(1 0)
+    rec_level=(3 1)
+    rec_reason=("" "")
+    rec_attached=("rust-async" "")
+    repeat=2
+    timestamp=selftest
+    json_probe=$(json_report)
+    check_eq "space probe stays one JSON entry" \
+        "$(printf '%s' "$json_probe" | grep -c -F '"name": "space probe"')" "1"
+    check_eq "json braces balance" \
+        "$(printf '%s' "$json_probe" | tr -cd '{' | wc -c | tr -d ' ')" \
+        "$(printf '%s' "$json_probe" | tr -cd '}' | wc -c | tr -d ' ')"
+    rec_probe=()
+    rec_arm=()
+    rec_run=()
+    rec_score=()
+    rec_level=()
+    rec_reason=()
+    rec_attached=()
+    repeat=1
+    timestamp=""
 
     rm -rf "$tmp"
     run_isolation_self_test
@@ -1678,7 +1950,7 @@ EOF
     printf '## Routing\nI would use rust-async and tokio select.\n' >"$tmp/mention.md"
     printf '{"type":"tool_use","name":"Skill","input":{"command":"rust-async"}}\n## Routing\nrust-async: tokio select is cancellation-safe.\n' >"$tmp/attach.md"
     printf '## Routing\nNo Rust skill applies; this is Python.\n' >"$tmp/negative-pass.md"
-    printf '{"name":"Skill","input":{"skill":"rust-async"}}\n## Routing\nNo Rust skill applies.\n' >"$tmp/negative-fail.md"
+    printf '{"type":"tool_use","name":"Skill","input":{"skill":"rust-async"}}\n## Routing\nNo Rust skill applies.\n' >"$tmp/negative-fail.md"
 
     rec_probe=()
     rec_arm=()
@@ -1741,11 +2013,8 @@ while [ $# -gt 0 ]; do
             ;;
         --repeat)
             [ $# -ge 2 ] || die "--repeat needs a value"
-            case "$2" in
-                '' | *[!0-9]*) die "--repeat needs a positive integer, got: $2" ;;
-            esac
-            [ "$2" -ge 1 ] || die "--repeat needs a positive integer, got: $2"
-            repeat=$2
+            parse_repeat "$2"
+            repeat=$REPEAT_VALUE
             shift 2
             ;;
         --isolation)
