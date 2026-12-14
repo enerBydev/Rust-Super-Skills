@@ -837,6 +837,82 @@ fn install_global_uses_each_cli_config_root() {
     );
 }
 
+/// Every path under `root` with its content (empty for directories), sorted:
+/// a failed install must leave the whole tree byte-identical.
+fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
+    fn visit(root: &Path, dir: &Path, entries: &mut Vec<(String, Vec<u8>)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path.strip_prefix(root).unwrap().display().to_string();
+            if path.is_dir() {
+                entries.push((relative, Vec::new()));
+                visit(root, &path, entries);
+            } else {
+                entries.push((relative, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut entries = Vec::new();
+    visit(root, root, &mut entries);
+    entries.sort();
+    entries
+}
+
+#[test]
+fn install_global_hooks_preflight_every_root_before_writing() {
+    let root = workspace_root();
+    let home = tempfile::tempdir().unwrap();
+    let xdg = tempfile::tempdir().unwrap();
+    // Claude's settings are valid: the pre-flight computes its merged hook...
+    let claude = home.path().join(".claude/settings.json");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(&claude, "{\"hooks\":{}}\n").unwrap();
+    // ...but Gemini's are malformed, so the whole install must abort.
+    let gemini = home.path().join(".gemini/settings.json");
+    std::fs::create_dir_all(gemini.parent().unwrap()).unwrap();
+    std::fs::write(&gemini, "{ not json").unwrap();
+    let before = tree(home.path());
+
+    let output = Command::new(env!("CARGO_BIN_EXE_ruststack"))
+        .args([
+            "install",
+            "--global",
+            "--target",
+            "claude,gemini",
+            "--hooks",
+            "--with-cli",
+        ])
+        .env_remove("RUSTSTACK_LOCK_DIGEST")
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("XDG_CONFIG_HOME", xdg.path())
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .env_remove("COPILOT_HOME")
+        .current_dir(&root)
+        .output()
+        .expect("run ruststack");
+
+    assert!(
+        !output.status.success(),
+        "the malformed settings must abort"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("invalid JSON"), "{stderr}");
+    assert_eq!(
+        tree(home.path()),
+        before,
+        "a failed pre-flight must not modify any file of any target"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&claude).unwrap(),
+        "{\"hooks\":{}}\n",
+        "claude's hook must not be merged before gemini is validated"
+    );
+    assert!(!home.path().join(".claude/CLAUDE.md").exists());
+    assert!(!home.path().join(".gemini/GEMINI.md").exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn install_link_creates_symlinks_and_check_passes() {

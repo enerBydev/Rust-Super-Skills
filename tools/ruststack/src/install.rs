@@ -341,6 +341,7 @@ pub fn install_global(
     // Native skills roots outside a CLI root (Codex's ~/.agents/skills) are
     // shared: install them once with every target that reads them.
     let mut shared: BTreeMap<PathBuf, Vec<Target>> = BTreeMap::new();
+    let mut roots: Vec<(Target, PathBuf)> = Vec::new();
     for target in &options.targets {
         let Some(root) = global_root(*target, &capabilities, env) else {
             reports.push(InstallReport {
@@ -364,8 +365,38 @@ pub fn install_global(
                 }
             }
         }
+        roots.push((*target, root));
+    }
+    // Pre-flight every root before writing any of them: an unparseable
+    // settings file in one CLI must not leave another CLI half installed
+    // (adapters written, hook already merged).
+    for (target, root) in &roots {
         let mut single = options.clone();
         single.targets = vec![*target];
+        preflight_at(
+            project,
+            &single,
+            root,
+            Layout::Global,
+            &capabilities,
+            Some(&env.home),
+        )?;
+    }
+    for (root, targets) in &shared {
+        let mut shared_options = options.clone();
+        shared_options.targets = targets.clone();
+        preflight_at(
+            project,
+            &shared_options,
+            root,
+            Layout::SharedSkills,
+            &capabilities,
+            Some(&env.home),
+        )?;
+    }
+    for (target, root) in roots {
+        let mut single = options.clone();
+        single.targets = vec![target];
         reports.push(install_at(
             project,
             &single,
@@ -398,14 +429,17 @@ enum Layout {
     SharedSkills,
 }
 
-fn install_at(
+/// Validate everything an install would touch before writing anything:
+/// destination collisions, merge and hook settings and the bundle budget.
+/// Returns the planned files and the references byte count.
+fn preflight_at(
     project: &Project,
     options: &InstallOptions,
     dest: &Path,
     layout: Layout,
     capabilities: &Capabilities,
     home: Option<&Path>,
-) -> Result<InstallReport> {
+) -> Result<(BTreeMap<PathBuf, Planned>, Option<u64>)> {
     if options.targets.is_empty() {
         bail!("no install target selected");
     }
@@ -478,6 +512,18 @@ fn install_at(
             );
         }
     }
+    Ok((plan, bundle_bytes))
+}
+
+fn install_at(
+    project: &Project,
+    options: &InstallOptions,
+    dest: &Path,
+    layout: Layout,
+    capabilities: &Capabilities,
+    home: Option<&Path>,
+) -> Result<InstallReport> {
+    let (plan, bundle_bytes) = preflight_at(project, options, dest, layout, capabilities, home)?;
     let mut report = InstallReport {
         dest: dest.display().to_string(),
         check: options.check,
