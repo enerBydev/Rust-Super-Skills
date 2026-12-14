@@ -912,6 +912,10 @@ fn verify_digest_anchor_from_flag_and_env() {
 
 /// Run the binary with stdin piped, for protocol servers.
 fn run_with_stdin(cwd: &Path, args: &[&str], input: &str) -> Output {
+    run_with_stdin_bytes(cwd, args, input.as_bytes())
+}
+
+fn run_with_stdin_bytes(cwd: &Path, args: &[&str], input: &[u8]) -> Output {
     use std::io::Write;
     use std::process::Stdio;
 
@@ -923,12 +927,7 @@ fn run_with_stdin(cwd: &Path, args: &[&str], input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn ruststack");
-    child
-        .stdin
-        .as_mut()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    child.stdin.as_mut().unwrap().write_all(input).unwrap();
     child.wait_with_output().expect("wait for ruststack")
 }
 
@@ -1108,7 +1107,9 @@ fn mcp_serves_skill_tools_and_resources_over_stdio() {
         "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"route_and_load\",\"arguments\":{\"query\":\"borrow checker\",\"max_skills\":1,\"token_budget\":8}}}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"resources/list\"}\n",
         "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"resources/read\",\"params\":{\"uri\":\"skill://rust-core/SKILL.md\"}}\n",
-        "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"resources/read\",\"params\":{\"uri\":\"skill://../etc/passwd/SKILL.md\"}}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"resources/read\",\"params\":{\"uri\":\"skill://../etc/passwd/SKILL.md\"}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"resources/read\",\"params\":{\"uri\":\"skill://missing/SKILL.md\"}}\n",
+        "[{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"ping\"}]\n"
     );
     let output = run_with_stdin(pack.path(), &["mcp"], input);
     assert!(
@@ -1121,7 +1122,7 @@ fn mcp_serves_skill_tools_and_resources_over_stdio() {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(responses.len(), 8, "{stdout}");
+    assert_eq!(responses.len(), 10, "{stdout}");
     assert!(responses[0]["result"]["capabilities"]["resources"].is_object());
 
     let listed: serde_json::Value = serde_json::from_str(
@@ -1174,4 +1175,27 @@ fn mcp_serves_skill_tools_and_resources_over_stdio() {
     );
     assert_eq!(responses[6]["result"]["contents"][0]["text"], expected);
     assert_eq!(responses[7]["error"]["code"], -32602);
+    assert_eq!(responses[8]["error"]["code"], -32002);
+    assert_eq!(responses[9]["error"]["code"], -32600);
+}
+
+#[test]
+fn mcp_survives_invalid_utf8_on_stdin() {
+    let pack = test_pack();
+    let mut input = vec![0xff, 0xfe, b'\n'];
+    input.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
+    let output = run_with_stdin_bytes(pack.path(), &["mcp"], &input);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let responses: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(responses.len(), 2, "{stdout}");
+    assert_eq!(responses[0]["error"]["code"], -32700);
+    assert_eq!(responses[1]["result"], serde_json::json!({}));
 }
