@@ -88,6 +88,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Probe harness v2 (`scripts/probe-agents.sh`): scores activation evidence
+  (host attach/`skill` tool > MCP `get_skill`/`route_and_load` > routing rule in
+  context > mention, which is never success), adds `--arm
+  baseline|hook|mcp|rule`, Wilson 95% intervals, n/median/range, exact McNemar
+  paired comparisons, `--json`/`summary.json` with CLI version and model, and
+  extends the matrix to Zed, Windsurf, Continue, Aider, Amp and Antigravity
+  (when its CLI exists). The negative non-Rust probe must run with zero skill
+  attachments.
 - `search` and `scan` avoid the per-line allocations that dominated large
   knowledge snapshots: `search` keeps lines as slices of the file, borrows
   already-lowercase tokens and skips the ASCII fast path for multiline
