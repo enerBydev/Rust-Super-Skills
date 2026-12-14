@@ -1735,6 +1735,7 @@ fn install_hooks_merges_settings_and_check_is_idempotent() {
     assert!(
         command
             .replace('\\', "/")
+            .trim_end_matches('"')
             .ends_with(".rust-super-skills/skills"),
         "{command}"
     );
