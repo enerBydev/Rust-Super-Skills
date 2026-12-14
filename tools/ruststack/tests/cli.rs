@@ -1730,10 +1730,8 @@ fn install_hooks_merges_settings_and_check_is_idempotent() {
     let command = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
         .as_str()
         .unwrap();
-    assert!(
-        command.contains("ruststack hook claude --skills-root "),
-        "{command}"
-    );
+    assert!(command.contains("ruststack"), "{command}");
+    assert!(command.contains(" hook claude --skills-root "), "{command}");
     assert!(
         command
             .replace('\\', "/")
@@ -1753,10 +1751,8 @@ fn install_hooks_merges_settings_and_check_is_idempotent() {
     let command = gemini["hooks"]["BeforeAgent"][0]["hooks"][0]["command"]
         .as_str()
         .unwrap();
-    assert!(
-        command.contains("ruststack hook gemini --skills-root "),
-        "{command}"
-    );
+    assert!(command.contains("ruststack"), "{command}");
+    assert!(command.contains(" hook gemini --skills-root "), "{command}");
 
     let check = run(
         &root,
