@@ -1308,3 +1308,145 @@ fn mcp_survives_invalid_utf8_on_stdin() {
     assert_eq!(responses[0]["error"]["code"], -32700);
     assert_eq!(responses[1]["result"], serde_json::json!({}));
 }
+// ── `hook` ──────────────────────────────────────────────────────────────────
+
+fn hook_fixture(agent: &str) -> String {
+    std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/hooks")
+            .join(format!("{agent}.json")),
+    )
+    .unwrap()
+}
+
+const HOOK_ROUTER: &str = "---\nname: rust-super-skills\ndescription: router\ntriggers: [rust]\nrelated: [rust-core]\n---\n# Router\nHOOK-ROUTER-CANARY\n";
+const HOOK_DOMAIN: &str = "---\nname: rust-core\ndescription: core\ntriggers: [borrow checker]\n---\n# Core\nHOOK-DOMAIN-CANARY: name the moved value.\n";
+
+/// Minimal pack whose router and domain both match the fixture prompts.
+fn hook_pack() -> tempfile::TempDir {
+    let pack = tempfile::tempdir().unwrap();
+    std::fs::write(pack.path().join("SKILL.md"), HOOK_ROUTER).unwrap();
+    std::fs::create_dir_all(pack.path().join("sources")).unwrap();
+    std::fs::write(pack.path().join("sources/sources.toml"), "").unwrap();
+    std::fs::create_dir_all(pack.path().join("skills/rust-core")).unwrap();
+    std::fs::write(pack.path().join("skills/rust-core/SKILL.md"), HOOK_DOMAIN).unwrap();
+    pack
+}
+
+fn run_hook(pack: &Path, agent: &str, payload: &str) -> Output {
+    run_with_stdin(pack, &["hook", agent], payload)
+}
+
+#[test]
+fn hook_emits_each_agent_format_with_the_domain_canary() {
+    let pack = hook_pack();
+    for agent in ["claude", "codex", "gemini", "copilot"] {
+        let output = run_hook(pack.path(), agent, &hook_fixture(agent));
+        assert!(
+            output.status.success(),
+            "{agent}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let value: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+                panic!(
+                    "{agent}: invalid JSON ({err}): {}",
+                    String::from_utf8_lossy(&output.stdout)
+                )
+            });
+        let context = if agent == "copilot" {
+            value["additionalContext"].as_str().unwrap()
+        } else {
+            value["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap()
+        };
+        assert!(context.contains("HOOK-ROUTER-CANARY"), "{agent}: {context}");
+        assert!(context.contains("HOOK-DOMAIN-CANARY"), "{agent}: {context}");
+        match agent {
+            "claude" | "codex" => {
+                assert_eq!(
+                    value["hookSpecificOutput"]["hookEventName"],
+                    "UserPromptSubmit"
+                )
+            }
+            "gemini" => assert!(
+                value["hookSpecificOutput"].get("hookEventName").is_none(),
+                "gemini documented schema has no hookEventName: {value}"
+            ),
+            _ => {}
+        }
+    }
+
+    let output = run_hook(pack.path(), "opencode", &hook_fixture("opencode"));
+    assert!(output.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({"skills":[{"id":"rust-super-skills"},{"id":"rust-core"}]})
+    );
+}
+
+#[test]
+fn hook_fails_open_with_empty_output() {
+    let pack = hook_pack();
+    let cases = [
+        ("claude", "{not json".to_string()),
+        ("claude", r#"{"prompt":"how is the weather"}"#.to_string()),
+        ("claude", "{}".to_string()),
+    ];
+    for (agent, payload) in cases {
+        let output = run_hook(pack.path(), agent, &payload);
+        assert!(output.status.success(), "{agent}");
+        assert!(
+            output.stdout.is_empty(),
+            "{agent}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+
+    // An unknown agent never reads stdin or writes output.
+    let output = run(pack.path(), &["hook", "nope"]);
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+
+    // No pack on disk: still exit 0 with no output.
+    let empty = tempfile::tempdir().unwrap();
+    let output = run_hook(empty.path(), "claude", &hook_fixture("claude"));
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn hook_logs_activation_with_hash_and_without_the_prompt() {
+    let pack = hook_pack();
+    let marker = "MARKER-4c2e";
+    let prompt = format!("fix a rust borrow checker error {marker}");
+    let payload = serde_json::json!({ "prompt": prompt }).to_string();
+    let output = run_hook(pack.path(), "claude", &payload);
+    assert!(output.status.success());
+    assert!(!output.stdout.is_empty());
+
+    let log =
+        std::fs::read_to_string(pack.path().join(".rust-super-skills/activation.jsonl")).unwrap();
+    assert!(
+        !log.contains(marker),
+        "the prompt must not be logged: {log}"
+    );
+    let record: serde_json::Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        record["skills"],
+        serde_json::json!(["rust-super-skills", "rust-core"])
+    );
+    assert_eq!(record["version"], env!("CARGO_PKG_VERSION"));
+    assert!(record["score"].is_u64());
+    assert!(record["ts"].is_string());
+    let expected: String = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(prompt.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    assert_eq!(record["prompt_sha256"], expected);
+}
