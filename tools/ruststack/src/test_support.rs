@@ -33,6 +33,12 @@ pub fn project_with_sources(sources: Vec<Source>) -> Fixture {
         "---\nname: rust-core\ndescription: core skill\ndomain: core\ntriggers: [rust, borrow checker, error]\n---\n# Core\n",
     )
     .unwrap();
+    fs::create_dir_all(root.join("adapters")).unwrap();
+    fs::write(
+        root.join("adapters/capabilities.toml"),
+        include_str!("../../../adapters/capabilities.toml"),
+    )
+    .unwrap();
     fs::create_dir_all(root.join("adapters/cursor")).unwrap();
     fs::create_dir_all(root.join("adapters/copilot")).unwrap();
     fs::create_dir_all(root.join("adapters/zed")).unwrap();

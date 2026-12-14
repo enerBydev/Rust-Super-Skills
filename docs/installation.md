@@ -60,6 +60,13 @@ pack at `.rust-super-skills/bin/`.
 | `cursor` | portable tree | `.cursor/rules/rust-super-skills.mdc` |
 | `copilot` | portable tree | `.github/copilot-instructions.md` |
 
+The full per-CLI capability matrix (instructions file, native skills
+directories, global root, hook mechanism, MCP configuration, verification date
+and adapter templates) lives in `adapters/capabilities.toml` and is rendered to
+[reference/agents.md](reference/agents.md). Regenerate it with
+`ruststack capabilities`; CI runs `ruststack capabilities --check` and fails
+when the document drifts from the matrix.
+
 Every install also writes the portable tree
 `.rust-super-skills/skills/<skill>/SKILL.md` and
 `.rust-super-skills/manifest.json` (pack version, selected targets, whether

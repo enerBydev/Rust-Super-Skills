@@ -1,0 +1,167 @@
+# Capability matrix: the single source of truth for what each agent CLI can
+# consume and where it looks for it.
+#
+# Consumers:
+# - `ruststack install` reads instructions, native skills directories, global
+#   roots and adapter templates from here instead of hardcoding them.
+# - `ruststack validate` rejects a missing or duplicate target, an unknown
+#   target, a template that does not exist and an invalid `verified_at`.
+# - `ruststack capabilities` renders `docs/reference/agents.md`;
+#   `--check` fails when the generated document is stale.
+#
+# Only capabilities verified against this pack's adapters and documentation are
+# declared. Anything not verified is marked `status = "unverified"` and must
+# not carry a path: guessing an agent layout is worse than skipping it.
+
+schema_version = 1
+
+[[target]]
+name = "opencode"
+verified_at = "2026-12-13"
+doc_url = "https://opencode.ai/docs/"
+instructions = { project = "AGENTS.md", global = "AGENTS.md" }
+skills = { status = "verified", project = ".opencode/skills", global = "skills" }
+global_root = { status = "verified", env = "XDG_CONFIG_HOME", join = "opencode", default = "~/.config/opencode" }
+# The project-local plugin is the verified prompt hook for OpenCode.
+hook = { status = "verified", mechanism = "plugin", config = ".opencode/plugins/rust-super-skills/index.js" }
+mcp = { status = "unverified" }
+adapters = [
+  { template = "adapters/AGENTS.md", project = "AGENTS.md", global = "AGENTS.md" },
+  { template = "adapters/opencode/plugins/rust-super-skills/index.js", project = ".opencode/plugins/rust-super-skills/index.js" },
+  { template = "adapters/commands/rust-sync.md", project = ".opencode/command/rust-sync.md" },
+]
+
+[[target]]
+name = "claude"
+verified_at = "2026-12-13"
+doc_url = "https://docs.anthropic.com/en/docs/claude-code"
+instructions = { project = "CLAUDE.md", global = "CLAUDE.md" }
+skills = { status = "verified", project = ".claude/skills", global = "skills" }
+global_root = { status = "verified", env = "CLAUDE_CONFIG_DIR", default = "~/.claude" }
+hook = { status = "unverified" }
+mcp = { status = "unverified" }
+adapters = [
+  { template = "adapters/CLAUDE.md", project = "CLAUDE.md", global = "CLAUDE.md" },
+  { template = "adapters/commands/rust-sync.md", project = ".claude/commands/rust-sync.md" },
+]
+
+[[target]]
+name = "codex"
+verified_at = "2026-12-13"
+doc_url = "https://developers.openai.com/codex/"
+instructions = { project = "AGENTS.md", global = "AGENTS.md" }
+# Codex reads user skills from ~/.agents/skills, not from ~/.codex/skills.
+skills = { status = "unverified" }
+global_root = { status = "verified", env = "CODEX_HOME", default = "~/.codex" }
+hook = { status = "unverified" }
+mcp = { status = "unverified" }
+adapters = [
+  { template = "adapters/AGENTS.md", project = "AGENTS.md", global = "AGENTS.md" },
+]
+
+[[target]]
+name = "gemini"
+verified_at = "2026-12-13"
+doc_url = "https://github.com/google-gemini/gemini-cli"
+instructions = { project = "GEMINI.md", global = "GEMINI.md" }
+skills = { status = "unverified" }
+global_root = { status = "verified", default = "~/.gemini" }
+hook = { status = "unverified" }
+mcp = { status = "unverified" }
+adapters = [
+  { template = "adapters/GEMINI.md", project = "GEMINI.md", global = "GEMINI.md" },
+]
+
+[[target]]
+name = "cursor"
+verified_at = "2026-12-13"
+doc_url = "https://docs.cursor.com/"
+instructions = { project = ".cursor/rules/rust-super-skills.mdc" }
+skills = { status = "unverified" }
+# Cursor User Rules live in the app/account settings; global .mdc files under
+# ~/.cursor/rules are not loaded, so no global root is declared.
+global_root = { status = "unverified" }
+hook = { status = "unverified" }
+mcp = { status = "unverified" }
+adapters = [
+  { template = "adapters/cursor/rust-super-skills.mdc", project = ".cursor/rules/rust-super-skills.mdc" },
+]
+
+[[target]]
+name = "copilot"
+verified_at = "2026-12-13"
+doc_url = "https://docs.github.com/en/copilot"
+instructions = { project = ".github/copilot-instructions.md", global = "copilot-instructions.md" }
+# Copilot has no skills directory: only instruction files are installed.
+skills = { status = "unverified" }
+global_root = { status = "verified", env = "COPILOT_HOME", default = "~/.copilot" }
+hook = { status = "unverified" }
+mcp = { status = "unverified" }
+adapters = [
+  { template = "adapters/copilot/copilot-instructions.md", project = ".github/copilot-instructions.md", global = "copilot-instructions.md" },
+]
+
+[[target]]
+name = "zed"
+verified_at = "2026-12-13"
+doc_url = "https://zed.dev/docs/"
+instructions = { project = ".rules" }
+skills = { status = "unverified" }
+global_root = { status = "unverified" }
+hook = { status = "unverified" }
+mcp = { status = "unverified" }
+adapters = [
+  { template = "adapters/zed/rules.md", project = ".rules" },
+]
+
+[[target]]
+name = "windsurf"
+verified_at = "2026-12-13"
+doc_url = "https://docs.windsurf.com/"
+instructions = { project = ".windsurf/rules/rust-super-skills.md" }
+skills = { status = "unverified" }
+global_root = { status = "unverified" }
+hook = { status = "unverified" }
+mcp = { status = "unverified" }
+adapters = [
+  { template = "adapters/windsurf/rust-super-skills.md", project = ".windsurf/rules/rust-super-skills.md" },
+]
+
+[[target]]
+name = "continue"
+verified_at = "2026-12-13"
+doc_url = "https://docs.continue.dev/"
+instructions = { project = ".continue/rules/rust-super-skills.md" }
+skills = { status = "unverified" }
+global_root = { status = "unverified" }
+hook = { status = "unverified" }
+mcp = { status = "unverified" }
+adapters = [
+  { template = "adapters/continue/rust-super-skills.md", project = ".continue/rules/rust-super-skills.md" },
+]
+
+[[target]]
+name = "aider"
+verified_at = "2026-12-13"
+doc_url = "https://aider.chat/docs/"
+instructions = { project = "CONVENTIONS.md" }
+skills = { status = "unverified" }
+global_root = { status = "unverified" }
+hook = { status = "unverified" }
+mcp = { status = "unverified" }
+adapters = [
+  { template = "adapters/aider/CONVENTIONS.md", project = "CONVENTIONS.md" },
+]
+
+[[target]]
+name = "amp"
+verified_at = "2026-12-13"
+doc_url = "https://ampcode.com/manual"
+instructions = { project = "AGENTS.md" }
+skills = { status = "unverified" }
+global_root = { status = "unverified" }
+hook = { status = "unverified" }
+mcp = { status = "unverified" }
+adapters = [
+  { template = "adapters/AGENTS.md", project = "AGENTS.md" },
+]

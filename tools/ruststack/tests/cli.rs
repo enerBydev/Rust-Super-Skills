@@ -442,6 +442,16 @@ fn every_json_report_carries_schema_version() {
     }
 }
 
+/// Copy the pack's capability matrix into a temporary pack.
+fn write_capabilities(root: &Path) {
+    std::fs::create_dir_all(root.join("adapters")).unwrap();
+    std::fs::copy(
+        workspace_root().join("adapters/capabilities.toml"),
+        root.join("adapters/capabilities.toml"),
+    )
+    .unwrap();
+}
+
 /// Minimal pack that passes `validate` once a skill is scaffolded into it.
 fn valid_pack() -> tempfile::TempDir {
     let pack = test_pack();
@@ -457,6 +467,7 @@ fn valid_pack() -> tempfile::TempDir {
     std::fs::create_dir_all(root.join("adapters/aider")).unwrap();
     std::fs::create_dir_all(root.join("adapters/commands")).unwrap();
     std::fs::create_dir_all(root.join("adapters/opencode/plugins/rust-super-skills")).unwrap();
+    write_capabilities(root);
     for (path, content) in [
         ("adapters/AGENTS.md", "# Rust Super Skills\n"),
         ("adapters/CLAUDE.md", "# Rust Super Skills\n"),
@@ -789,6 +800,7 @@ fn install_link_creates_symlinks_and_check_passes() {
 fn install_max_bundle_bytes_flag_overrides_the_pack_budget() {
     let pack = test_pack();
     std::fs::create_dir_all(pack.path().join("adapters")).unwrap();
+    write_capabilities(pack.path());
     std::fs::write(
         pack.path().join("adapters/AGENTS.md"),
         "# Rust Super Skills\n",

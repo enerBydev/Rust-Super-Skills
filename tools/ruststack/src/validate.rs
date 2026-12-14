@@ -139,6 +139,13 @@ pub fn validate(project: &Project) -> Result<ValidateReport> {
         }
     }
 
+    match crate::capabilities::Capabilities::load(
+        &project.path(crate::capabilities::CAPABILITIES_PATH),
+    ) {
+        Ok(capabilities) => report.errors.extend(capabilities.validate(project)),
+        Err(err) => report.errors.push(format!("capabilities: {err:#}")),
+    }
+
     match crate::eval::load_cases(project) {
         Ok(cases) => {
             if cases.is_empty() {
