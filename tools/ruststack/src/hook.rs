@@ -6,6 +6,12 @@
 //! on stdout. It is fail-open: any error means exit 0 with no output, and it
 //! never touches the network or a shell. Its only write is the activation log.
 //!
+//! `--skills-root <dir>` routes over an installed portable tree
+//! (`.rust-super-skills/skills/<skill>/SKILL.md`) instead of discovering a
+//! full pack (which needs `SKILL.md` and `sources/sources.toml`). The hook
+//! that `install --hooks` writes always passes it, so an installed project
+//! injects context even without a pack checkout or the references snapshot.
+//!
 //! Output formats, verified against the vendors' hook references:
 //!
 //! | Agent | Event | Output |
@@ -104,13 +110,14 @@ impl Agent {
 
 /// Production entry point: compute the attachment and write it, all inside
 /// one deadline. Always returns, never reports an error to the host.
-pub fn emit(agent: &str, root: Option<&Path>) {
+pub fn emit(agent: &str, root: Option<&Path>, skills_root: Option<&Path>) {
     let Some(agent) = Agent::parse(agent) else {
         return;
     };
     let root = root.map(Path::to_path_buf);
+    let skills_root = skills_root.map(Path::to_path_buf);
     let _ = bounded(TIMEOUT, move || {
-        let output = compute(agent, root)?;
+        let output = compute(agent, root, skills_root)?;
         let mut stdout = std::io::stdout().lock();
         let _ = writeln!(stdout, "{output}");
         let _ = stdout.flush();
@@ -119,10 +126,53 @@ pub fn emit(agent: &str, root: Option<&Path>) {
 }
 
 /// Read, route, render. The only I/O besides the log.
-fn compute(agent: Agent, root: Option<PathBuf>) -> Option<String> {
+///
+/// `skills_root` wins over pack discovery: an installed project has the
+/// portable skills tree (`.rust-super-skills/skills`) but no `SKILL.md` or
+/// `sources/sources.toml` at its root, so requiring a full pack would make
+/// the installed hook a silent no-op.
+fn compute(agent: Agent, root: Option<PathBuf>, skills_root: Option<PathBuf>) -> Option<String> {
     let payload = read_payload(std::io::stdin().lock())?;
+    if let Some(skills_root) = skills_root {
+        return evaluate_skills_root(agent, &payload, &skills_root);
+    }
     let project = Project::discover(root.as_deref()).ok()?;
     evaluate(agent, &payload, &project)
+}
+
+/// Route over an installed portable skills tree without a pack checkout.
+/// The router and the domains are read from `<root>/<skill>/SKILL.md`;
+/// references are optional (the router only mentions them conditionally).
+fn evaluate_skills_root(agent: Agent, payload: &str, skills_root: &Path) -> Option<String> {
+    let payload: Value = serde_json::from_str(payload).ok()?;
+    let prompt = prompt_of(&payload)?;
+    let root = std::fs::canonicalize(skills_root).ok()?;
+    let mut entries: Vec<_> = std::fs::read_dir(&root)
+        .ok()?
+        .filter_map(Result::ok)
+        .collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    let paths: Vec<PathBuf> = entries
+        .into_iter()
+        .filter_map(|entry| contained(entry.path().join("SKILL.md"), &root))
+        .collect();
+    let documents = documents(&paths);
+    let report = route::run_paths(&paths, prompt, 0);
+    let mut skills = select(&report);
+    if skills.is_empty() && rust_looking(prompt) && documents.contains_key(ROUTER_ID) {
+        skills.push((ROUTER_ID.to_string(), 0));
+    }
+    if skills.is_empty() || skills.iter().any(|(id, _)| !documents.contains_key(id)) {
+        return None;
+    }
+    log_activation_for_skills(&root, prompt, &skills);
+    render(
+        agent,
+        &Decision {
+            skills,
+            paths: documents,
+        },
+    )
 }
 
 /// Read at most [`MAX_PAYLOAD`] bytes and reject anything longer. Invalid
@@ -376,6 +426,24 @@ fn log_activation(root: &Path, prompt: &str, skills: &[(String, usize)]) {
     if !dir.starts_with(&root) {
         return;
     }
+    append_activation(&dir, prompt, skills);
+}
+
+/// Log for the `--skills-root` mode: the tree is `.rust-super-skills/skills`,
+/// so the log belongs next to it. Any other root is left untouched.
+fn log_activation_for_skills(skills_root: &Path, prompt: &str, skills: &[(String, usize)]) {
+    let Some(dir) = skills_root.parent().filter(|parent| {
+        parent
+            .file_name()
+            .is_some_and(|name| name == ".rust-super-skills")
+    }) else {
+        return;
+    };
+    append_activation(dir, prompt, skills);
+}
+
+/// Append the record to `dir/activation.jsonl`, refusing symlinked logs.
+fn append_activation(dir: &Path, prompt: &str, skills: &[(String, usize)]) {
     let path = dir.join("activation.jsonl");
     if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return;
@@ -971,5 +1039,77 @@ mod tests {
             .is_some()
         );
         assert!(!outside.path().join("activation.jsonl").exists());
+    }
+
+    /// The portable tree an install writes, without any pack files.
+    fn installed_skills_tree() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(".rust-super-skills/skills");
+        std::fs::create_dir_all(root.join("rust-super-skills")).unwrap();
+        std::fs::write(
+            root.join("rust-super-skills/SKILL.md"),
+            "---\nname: rust-super-skills\ndescription: router\ntriggers: [rust]\nrelated: [rust-core]\n---\n# Router\nSKILLS-ROOT-ROUTER-CANARY\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("rust-core")).unwrap();
+        std::fs::write(
+            root.join("rust-core/SKILL.md"),
+            "---\nname: rust-core\ndescription: core\ntriggers: [borrow checker]\n---\n# Core\nSKILLS-ROOT-DOMAIN-CANARY\n",
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn skills_root_routes_without_a_pack_checkout() {
+        let dir = installed_skills_tree();
+        let root = dir.path().join(".rust-super-skills/skills");
+        // No pack: discovery would fail, --skills-root succeeds.
+        assert!(Project::discover(Some(dir.path())).is_err());
+
+        let output = evaluate_skills_root(
+            Agent::Claude,
+            r#"{"hook_event_name":"UserPromptSubmit","prompt":"fix a rust borrow checker error"}"#,
+            &root,
+        )
+        .unwrap();
+        let context = context_of(&output);
+        assert!(context.contains("SKILLS-ROOT-ROUTER-CANARY"), "{context}");
+        assert!(context.contains("SKILLS-ROOT-DOMAIN-CANARY"), "{context}");
+
+        // The activation log lives next to the tree, not inside it.
+        let log = std::fs::read_to_string(dir.path().join(".rust-super-skills/activation.jsonl"))
+            .unwrap();
+        assert_eq!(log.lines().count(), 1);
+        assert!(!root.join("activation.jsonl").exists());
+
+        // Non-Rust prompts inject nothing.
+        assert_eq!(
+            evaluate_skills_root(Agent::Claude, r#"{"prompt":"how is the weather"}"#, &root),
+            None
+        );
+    }
+
+    #[test]
+    fn skills_root_is_fail_open() {
+        let missing = tempfile::tempdir().unwrap();
+        assert_eq!(
+            evaluate_skills_root(
+                Agent::Claude,
+                r#"{"prompt":"rust borrow checker"}"#,
+                &missing.path().join("nope")
+            ),
+            None
+        );
+        // An empty tree has no router: even a Rust prompt injects nothing.
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(
+            evaluate_skills_root(
+                Agent::Claude,
+                r#"{"prompt":"rust borrow checker"}"#,
+                empty.path()
+            ),
+            None
+        );
     }
 }

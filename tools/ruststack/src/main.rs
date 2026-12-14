@@ -43,9 +43,9 @@ fn execute(cli: Cli) -> Result<u8> {
     // Prompt hooks must fail open even when no pack is discoverable, so they
     // run before project discovery and never record metrics (the activation
     // log is the only write).
-    if let Command::Hook { agent } = &cli.command {
+    if let Command::Hook { agent, skills_root } = &cli.command {
         // One deadline covers reading stdin, routing and writing stdout.
-        hook::emit(agent, cli.root.as_deref());
+        hook::emit(agent, cli.root.as_deref(), skills_root.as_deref());
         return Ok(0);
     }
 
@@ -182,6 +182,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             with_references,
             references_for,
             with_cli,
+            hooks,
             global,
             link,
             max_bundle_bytes,
@@ -194,6 +195,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 check: *check,
                 with_references: *with_references,
                 with_cli: *with_cli,
+                hooks: *hooks,
                 references_for: references_for.clone(),
                 link: *link,
                 max_bundle_bytes: *max_bundle_bytes,

@@ -1,0 +1,13 @@
+{
+  "theme": "GitHub",
+  "hooks": {
+    "BeforeAgent": [
+      {
+        "matcher": "write_file",
+        "hooks": [
+          { "name": "audit-writes", "type": "command", "command": "echo audit" }
+        ]
+      }
+    ]
+  }
+}

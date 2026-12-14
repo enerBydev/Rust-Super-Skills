@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use walkdir::WalkDir;
 
-use crate::capabilities::{CAPABILITIES_PATH, Capabilities, Capability};
+use crate::capabilities::{CAPABILITIES_PATH, Capabilities, Capability, HookSpec};
 use crate::project::Project;
 
 /// Machine-readable record of what was installed.
@@ -120,6 +120,9 @@ pub struct InstallOptions {
     pub check: bool,
     pub with_references: bool,
     pub with_cli: bool,
+    /// Merge prompt-hook configuration into each CLI's settings file.
+    /// Opt-in: nothing is written unless the flag is passed.
+    pub hooks: bool,
     /// Restrict the copied snapshot to these domains (or skill domains).
     /// Empty means the whole snapshot.
     pub references_for: Vec<String>,
@@ -154,15 +157,14 @@ impl InstallReport {
 
     /// When the manifest is the file in conflict, the drift is often just a
     /// mismatched flag; point at the flags that reconcile it.
-    fn note_manifest_hints(
-        &mut self,
-        relative: &Path,
-        existing: &[u8],
-        with_references: bool,
-        with_cli: bool,
-        references_for: &[String],
-        link: bool,
-    ) {
+    fn note_manifest_hints(&mut self, relative: &Path, existing: &[u8], options: &InstallOptions) {
+        let (with_references, with_cli, hooks, link) = (
+            options.with_references,
+            options.with_cli,
+            options.hooks,
+            options.link,
+        );
+        let references_for = &options.references_for;
         if relative != Path::new(MANIFEST_PATH) {
             return;
         }
@@ -187,6 +189,14 @@ impl InstallReport {
             Some(false) | None if with_cli => {
                 Some("installed without the CLI: re-run without --with-cli")
             }
+            _ => None,
+        };
+        if let Some(hint) = hint {
+            self.hints.push(format!("{MANIFEST_PATH}: {hint}"));
+        }
+        let hint = match installed("hooks") {
+            Some(true) if !hooks => Some("installed with hooks: re-run with --hooks"),
+            Some(false) | None if hooks => Some("installed without hooks: re-run without --hooks"),
             _ => None,
         };
         if let Some(hint) = hint {
@@ -420,6 +430,29 @@ fn install_at(
                 preflight_merge(dest, path, key, value, options.check)?;
             }
         }
+        // Hook settings are merged too: reject a collision or an unparseable
+        // file before anything is written.
+        if options.hooks
+            && layout != Layout::SharedSkills
+            && capability.hook.is_command()
+            && let Some(path) = hook_config(&capability.hook, layout)
+        {
+            matrix_path(*target, "hook config", path)?;
+            if plan.contains_key(Path::new(path)) {
+                bail!(
+                    "install conflict: `{path}` is written by both an adapter template and the hook config of `{}`",
+                    target.label()
+                );
+            }
+            if capability.merge.path() == Some(path) {
+                bail!(
+                    "install conflict: `{path}` is both the merge config and the hook config of `{}`",
+                    target.label()
+                );
+            }
+            ensure_hook_binary(options, std::env::var_os("PATH").as_deref())?;
+            preflight_hook(dest, path, &capability.hook, options)?;
+        }
     }
     // Budget the self-contained bundle before touching the destination: a
     // rejected install must leave no partial writes behind.
@@ -546,26 +579,12 @@ fn install_at(
             }
             Some(existing) if options.check => {
                 report.conflicts.push(display);
-                report.note_manifest_hints(
-                    &relative,
-                    &existing,
-                    options.with_references,
-                    options.with_cli,
-                    &options.references_for,
-                    options.link,
-                );
+                report.note_manifest_hints(&relative, &existing, options);
                 continue;
             }
             Some(existing) if !options.force => {
                 report.conflicts.push(display);
-                report.note_manifest_hints(
-                    &relative,
-                    &existing,
-                    options.with_references,
-                    options.with_cli,
-                    &options.references_for,
-                    options.link,
-                );
+                report.note_manifest_hints(&relative, &existing, options);
                 continue;
             }
             None if options.check => {
@@ -602,6 +621,23 @@ fn install_at(
                 continue;
             }
             merge_config_at(dest, config, key, value, options.check, &mut report)?;
+        }
+    }
+    // Prompt hooks are opt-in and last: only a verified command hook is
+    // merged, everything else is reported as skipped.
+    if options.hooks && layout != Layout::SharedSkills {
+        for target in &options.targets {
+            let capability = capabilities
+                .get(*target)
+                .with_context(|| format!("no capability matrix entry for `{}`", target.label()))?;
+            install_hook(
+                dest,
+                *target,
+                &capability.hook,
+                options,
+                layout,
+                &mut report,
+            )?;
         }
     }
     Ok(report)
@@ -762,6 +798,18 @@ fn plan(
     });
     if options.with_cli {
         manifest["cli"] = serde_json::Value::Bool(true);
+    }
+    // Only claim hooks when at least one selected target actually wires one:
+    // `--hooks --target codex` installs nothing hook-related.
+    let hook_wired = options.hooks
+        && layout != Layout::SharedSkills
+        && options.targets.iter().any(|target| {
+            capabilities.get(*target).is_some_and(|capability| {
+                capability.hook.is_command() && hook_config(&capability.hook, layout).is_some()
+            })
+        });
+    if hook_wired {
+        manifest["hooks"] = serde_json::Value::Bool(true);
     }
     if let Some(domains) = &reference_domains {
         manifest["references_for"] = serde_json::json!(domains);
@@ -1156,6 +1204,412 @@ fn preflight_merge(dest: &Path, config: &str, key: &str, value: &str, check: boo
             })?;
     }
     Ok(())
+}
+
+/// Settings file of a command hook for this layout: the project-relative path,
+/// or the path under the CLI's global root. A target without a verified global
+/// path is skipped rather than guessed.
+fn hook_config(spec: &HookSpec, layout: Layout) -> Option<&str> {
+    match layout {
+        Layout::Project => spec.config.as_deref(),
+        Layout::Global => spec.global_config.as_deref(),
+        Layout::SharedSkills => None,
+    }
+}
+
+/// Report or merge one target's prompt hook.
+fn install_hook(
+    dest: &Path,
+    target: Target,
+    spec: &HookSpec,
+    options: &InstallOptions,
+    layout: Layout,
+    report: &mut InstallReport,
+) -> Result<()> {
+    if spec.is_plugin() {
+        report.skipped.push(format!(
+            "{}: hook is the plugin at {}; the adapter installs it, nothing to merge",
+            target.label(),
+            spec.config.as_deref().unwrap_or("-")
+        ));
+        return Ok(());
+    }
+    if !spec.is_command() {
+        report.skipped.push(format!(
+            "{}: hook mechanism unverified; skipped",
+            target.label()
+        ));
+        return Ok(());
+    }
+    let Some(config) = hook_config(spec, layout) else {
+        report.skipped.push(format!(
+            "{}: no verified global hook config; use the project-local install",
+            target.label()
+        ));
+        return Ok(());
+    };
+    let agent = spec
+        .agent
+        .as_deref()
+        .context("command hook without an agent")?;
+    let command = quote_argv(&hook_argv(dest, options.with_cli, agent));
+    merge_hook_config_at(dest, config, spec, &command, options.check, report)
+}
+
+/// Reject an unparseable or unwritable hook settings file before install
+/// writes anything else.
+fn preflight_hook(
+    dest: &Path,
+    config: &str,
+    spec: &HookSpec,
+    options: &InstallOptions,
+) -> Result<()> {
+    if options.check {
+        return Ok(());
+    }
+    let path = dest.join(config);
+    let existing = match fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+    };
+    let command = quote_argv(&hook_argv(
+        dest,
+        options.with_cli,
+        spec.agent.as_deref().unwrap_or_default(),
+    ));
+    let mut merged = parse_hook_config(config, existing.as_deref())?;
+    if let Err(err) = merge_hook_json(&mut merged, spec, &command) {
+        return Err(err.context(format!("merging hooks into `{config}`")));
+    }
+    if existing
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .as_ref()
+        == Some(&merged)
+    {
+        return Ok(());
+    }
+    if path.exists() {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .with_context(|| {
+                format!(
+                    "cannot merge `{config}`: {} is not writable; make it writable or remove it",
+                    path.display()
+                )
+            })?;
+    }
+    Ok(())
+}
+
+/// The argv a hook runs: the installed binary (absolute, `--with-cli`) or
+/// `ruststack` from PATH, then the agent subcommand.
+fn hook_argv(dest: &Path, with_cli: bool, agent: &str) -> Vec<String> {
+    let binary = if with_cli {
+        let path = dest.join(cli_bin_path());
+        // Absolute: a hook may run from another working directory.
+        std::path::absolute(&path)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    } else {
+        "ruststack".to_string()
+    };
+    // The installed project has the portable skills tree but no pack
+    // checkout: point the hook at it so it does not need SKILL.md or
+    // sources/sources.toml at the project root.
+    let skills = dest.join(".rust-super-skills/skills");
+    let skills_root = std::path::absolute(&skills).unwrap_or(skills);
+    vec![
+        binary,
+        "hook".to_string(),
+        agent.to_string(),
+        "--skills-root".to_string(),
+        skills_root.display().to_string(),
+    ]
+}
+
+/// The installed hook must be executable: the binary shipped by `--with-cli`
+/// or one already on PATH. Refuse to write a hook that would exit 127.
+fn ensure_hook_binary(options: &InstallOptions, path: Option<&std::ffi::OsStr>) -> Result<()> {
+    if options.with_cli || ruststack_on_path(path).is_some() {
+        return Ok(());
+    }
+    bail!(
+        "install --hooks needs an executable `ruststack`: pass --with-cli to ship it, or put ruststack on PATH"
+    )
+}
+
+/// Locate `ruststack` in a PATH value. Split from the process environment so
+/// it is testable without mutating it.
+fn ruststack_on_path(path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let name = format!("ruststack{}", std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(path?)
+        .map(|dir| dir.join(&name))
+        .find(|candidate| is_executable(candidate))
+}
+
+/// Serialize an argv into the single command string hosts execute. The argv
+/// is never concatenated raw: every argument is quoted for the platform shell
+/// the host runs it with.
+fn quote_argv(argv: &[String]) -> String {
+    argv.iter()
+        .map(|arg| quote_arg(arg))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn quote_arg(arg: &str) -> String {
+    quote_arg_for(arg, cfg!(windows))
+}
+
+/// Quote one argv element for the shell the host runs the command with.
+/// Pure so both platforms are testable from any host.
+fn quote_arg_for(arg: &str, windows: bool) -> String {
+    let plain = !arg.is_empty()
+        && arg.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | ':' | '=' | '@' | '+')
+        });
+    if plain {
+        return arg.to_string();
+    }
+    if windows {
+        quote_windows(arg)
+    } else {
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    }
+}
+
+/// Windows command-line quoting: wrap in double quotes and double every
+/// backslash that precedes a quote or the closing quote, following the
+/// CommandLineToArgvW rules, so `C:\Users\John Doe` survives argv parsing.
+/// (cmd still expands `%VAR%` inside quotes; that is documented, not guessed.)
+fn quote_windows(arg: &str) -> String {
+    let mut out = String::from("\"");
+    let mut backslashes = 0;
+    for character in arg.chars() {
+        match character {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            other => {
+                out.push_str(&"\\".repeat(backslashes));
+                out.push(other);
+                backslashes = 0;
+            }
+        }
+    }
+    out.push_str(&"\\".repeat(backslashes * 2));
+    out.push('"');
+    out
+}
+
+/// Parse a hook settings file into a JSON object. Missing or empty files are
+/// an empty object; anything else invalid is an actionable error.
+fn parse_hook_config(config: &str, text: Option<&str>) -> Result<serde_json::Value> {
+    let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+        return Ok(serde_json::json!({}));
+    };
+    let value: serde_json::Value = serde_json::from_str(text).with_context(|| {
+        format!("cannot merge hooks into `{config}`: invalid JSON; fix it by hand")
+    })?;
+    if !value.is_object() {
+        bail!("cannot merge hooks into `{config}`: the file must contain a JSON object");
+    }
+    Ok(value)
+}
+
+/// Merge our hook into `config` without removing any user key. `--check`
+/// reports a missing entry instead of writing.
+fn merge_hook_config_at(
+    dest: &Path,
+    config: &str,
+    spec: &HookSpec,
+    command: &str,
+    check: bool,
+    report: &mut InstallReport,
+) -> Result<()> {
+    let path = dest.join(config);
+    let existing_text = match fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+    };
+    let existing = match existing_text.as_deref() {
+        Some(text) if !text.trim().is_empty() => {
+            match serde_json::from_str::<serde_json::Value>(text) {
+                Ok(value) if value.is_object() => value,
+                Ok(_) => {
+                    if check {
+                        report
+                            .conflicts
+                            .push(format!("{config} (not a JSON object)"));
+                        return Ok(());
+                    }
+                    bail!(
+                        "cannot merge hooks into `{config}`: the file must contain a JSON object"
+                    );
+                }
+                Err(err) => {
+                    if check {
+                        report
+                            .conflicts
+                            .push(format!("{config} (invalid JSON: {err})"));
+                        return Ok(());
+                    }
+                    bail!(
+                        "cannot merge hooks into `{config}`: invalid JSON ({err}); fix it by hand"
+                    );
+                }
+            }
+        }
+        _ => serde_json::json!({}),
+    };
+    let mut merged = existing.clone();
+    if let Err(err) = merge_hook_json(&mut merged, spec, command) {
+        if check {
+            report.conflicts.push(format!("{config} ({err})"));
+            return Ok(());
+        }
+        return Err(err.context(format!("merging hooks into `{config}`")));
+    }
+    if merged == existing {
+        report.unchanged.push(config.to_string());
+        return Ok(());
+    }
+    if check {
+        report.missing.push(config.to_string());
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut bytes = serde_json::to_vec_pretty(&merged)?;
+    bytes.push(b'\n');
+    fs::write(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
+    report.written.push(config.to_string());
+    Ok(())
+}
+
+/// Add `hooks.<event>` with our command, preserving every other event,
+/// group and key. A previous entry of ours is replaced, never duplicated.
+fn merge_hook_json(root: &mut serde_json::Value, spec: &HookSpec, command: &str) -> Result<()> {
+    let event = spec
+        .event
+        .as_deref()
+        .context("command hook without an event")?;
+    let agent = spec
+        .agent
+        .as_deref()
+        .context("command hook without an agent")?;
+    let root = root
+        .as_object_mut()
+        .context("hook config must be a JSON object")?;
+    let hooks = root.entry("hooks").or_insert_with(|| serde_json::json!({}));
+    let hooks = hooks
+        .as_object_mut()
+        .context("`hooks` must be a JSON object")?;
+    let groups = hooks.entry(event).or_insert_with(|| serde_json::json!([]));
+    let groups = groups
+        .as_array_mut()
+        .with_context(|| format!("`hooks.{event}` must be a JSON array"))?;
+
+    // Drop a previous entry of ours (whatever binary path it used) so a
+    // re-run with different flags replaces it instead of duplicating.
+    let mut emptied = Vec::new();
+    for (index, group) in groups.iter_mut().enumerate() {
+        let Some(entries) = group
+            .get_mut("hooks")
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            continue;
+        };
+        let before = entries.len();
+        entries.retain(|entry| {
+            entry
+                .get("command")
+                .and_then(serde_json::Value::as_str)
+                .is_none_or(|command| !is_our_hook(command, agent))
+        });
+        if before > 0 && entries.is_empty() {
+            emptied.push(index);
+        }
+    }
+    for index in emptied.into_iter().rev() {
+        groups.remove(index);
+    }
+
+    let mut entry = serde_json::json!({ "type": "command", "command": command });
+    if let Some(name) = &spec.name {
+        entry["name"] = serde_json::Value::String(name.clone());
+    }
+    let mut group = serde_json::json!({ "hooks": [entry] });
+    if let Some(matcher) = &spec.matcher {
+        group["matcher"] = serde_json::Value::String(matcher.clone());
+    }
+    groups.push(group);
+    Ok(())
+}
+
+/// Split a command string into words, honoring single and double quotes (the
+/// quoting `quote_argv` emits).
+fn shell_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = command.chars();
+    while let Some(character) = chars.next() {
+        match quote {
+            Some(open) if character == open => quote = None,
+            // Inside double quotes a backslash is literal except before a
+            // quote or another backslash (CommandLineToArgvW rules), so a
+            // Windows path like C:\Users is not mangled.
+            Some('"') if character == '\\' => match chars.next() {
+                Some('"') => current.push('"'),
+                Some('\\') => current.push('\\'),
+                Some(next) => {
+                    current.push('\\');
+                    current.push(next);
+                }
+                None => current.push('\\'),
+            },
+            Some(_) => current.push(character),
+            None if character == '\'' || character == '"' => quote = Some(character),
+            // POSIX backslash outside quotes escapes the next character.
+            None if character == '\\' => {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            }
+            None if character.is_whitespace() => {
+                if !current.is_empty() {
+                    words.push(std::mem::take(&mut current));
+                }
+            }
+            None => current.push(character),
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+/// True when a command runs `ruststack hook <agent>`, whatever binary path
+/// or quoting it uses.
+fn is_our_hook(command: &str, agent: &str) -> bool {
+    let words = shell_words(command);
+    words.windows(3).any(|window| {
+        // Host-independent: a Windows path is recognized on any platform.
+        let binary = window[0].rsplit(['/', '\\']).next().unwrap_or("");
+        let binary = binary.strip_suffix(".exe").unwrap_or(binary);
+        binary == "ruststack" && window[1] == "hook" && window[2] == agent
+    })
 }
 
 /// Merge `key: value` into a YAML config without rewriting it.
@@ -1707,6 +2161,7 @@ mod tests {
             check,
             with_references: false,
             with_cli: false,
+            hooks: false,
             references_for: Vec::new(),
             link: false,
             max_bundle_bytes: None,
@@ -3027,6 +3482,407 @@ mod tests {
             opts.dest = dest.path().to_path_buf();
             let err = install(&fixture.project, &opts).unwrap_err().to_string();
             assert!(err.contains(expected), "{expected}: {err}");
+        }
+    }
+
+    fn settings_fixture(target: &str) -> &'static str {
+        match target {
+            "claude" => include_str!("../tests/fixtures/settings/claude.json"),
+            "gemini" => include_str!("../tests/fixtures/settings/gemini.json"),
+            other => panic!("no settings fixture for {other}"),
+        }
+    }
+
+    fn hook_groups<'a>(settings: &'a serde_json::Value, event: &str) -> &'a Vec<serde_json::Value> {
+        settings["hooks"][event].as_array().unwrap()
+    }
+
+    fn hook_commands(settings: &serde_json::Value, event: &str) -> Vec<String> {
+        hook_groups(settings, event)
+            .iter()
+            .flat_map(|group| group["hooks"].as_array().unwrap())
+            .filter_map(|entry| entry["command"].as_str().map(str::to_string))
+            .collect()
+    }
+
+    #[test]
+    fn hooks_merge_preserves_user_settings_and_is_idempotent() {
+        for (target, config, event) in [
+            (Target::Claude, ".claude/settings.json", "UserPromptSubmit"),
+            (Target::Gemini, ".gemini/settings.json", "BeforeAgent"),
+        ] {
+            let fixture = project_with_sources(Vec::new());
+            let dest = tempfile::tempdir().unwrap();
+            let path = dest.path().join(config);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, settings_fixture(target.label())).unwrap();
+            let before: serde_json::Value =
+                serde_json::from_str(settings_fixture(target.label())).unwrap();
+
+            let mut opts = options(vec![target], false, false);
+            opts.dest = dest.path().to_path_buf();
+            opts.hooks = true;
+            opts.with_cli = true;
+
+            // --check reports the missing entry without rewriting the file.
+            let check = install(
+                &fixture.project,
+                &InstallOptions {
+                    check: true,
+                    ..opts.clone()
+                },
+            )
+            .unwrap();
+            assert!(!check.ok());
+            assert!(check.missing.contains(&config.to_string()));
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                settings_fixture(target.label())
+            );
+
+            let report = install(&fixture.project, &opts).unwrap();
+            assert!(report.ok(), "{:?}", report.conflicts);
+            assert!(report.written.contains(&config.to_string()));
+            let written = fs::read_to_string(&path).unwrap();
+            let after: serde_json::Value = serde_json::from_str(&written).unwrap();
+
+            // Every user key survives: top-level scalars, nested objects and
+            // the pre-existing event groups.
+            for (key, value) in before.as_object().unwrap() {
+                if key == "hooks" {
+                    continue;
+                }
+                assert_eq!(&after[key], value, "{target:?}: key {key} changed");
+            }
+            for (name, groups) in before["hooks"].as_object().unwrap() {
+                let installed = hook_groups(&after, name);
+                for (index, group) in groups.as_array().unwrap().iter().enumerate() {
+                    assert_eq!(
+                        &installed[index], group,
+                        "{target:?}: hooks.{name}[{index}] changed"
+                    );
+                }
+            }
+            // Our entry is appended once, after the user's groups.
+            let commands = hook_commands(&after, event);
+            assert_eq!(
+                commands
+                    .iter()
+                    .filter(|command| command.contains("ruststack hook"))
+                    .count(),
+                1,
+                "{target:?}: {commands:?}"
+            );
+            assert!(
+                commands.last().unwrap().contains("ruststack hook"),
+                "{target:?}: {commands:?}"
+            );
+
+            // A second run changes nothing.
+            let again = install(&fixture.project, &opts).unwrap();
+            assert!(again.written.is_empty(), "{:?}", again.written);
+            assert!(again.unchanged.contains(&config.to_string()));
+            assert_eq!(fs::read_to_string(&path).unwrap(), written);
+            let check = install(
+                &fixture.project,
+                &InstallOptions {
+                    check: true,
+                    ..opts
+                },
+            )
+            .unwrap();
+            assert!(check.ok(), "{:?}", check.missing);
+        }
+    }
+
+    #[test]
+    fn hooks_use_the_installed_cli_and_replace_a_stale_entry() {
+        let fixture = project_with_sources(Vec::new());
+        let dest = tempfile::tempdir().unwrap();
+        let config = dest.path().join(".claude/settings.json");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(
+            &config,
+            r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"ruststack hook claude"}]}]}}"#,
+        )
+        .unwrap();
+        let mut opts = options(vec![Target::Claude], false, false);
+        opts.dest = dest.path().to_path_buf();
+        opts.hooks = true;
+        opts.with_cli = true;
+        install(&fixture.project, &opts).unwrap();
+
+        let settings: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+        let commands = hook_commands(&settings, "UserPromptSubmit");
+        assert_eq!(
+            commands.len(),
+            1,
+            "the stale entry must be replaced: {commands:?}"
+        );
+        let words = shell_words(&commands[0]);
+        assert_eq!(&words[1..3], ["hook", "claude"]);
+        assert_eq!(words[3], "--skills-root");
+        assert_eq!(
+            Path::new(&words[0]),
+            dest.path().join(".rust-super-skills/bin/ruststack")
+        );
+        assert_eq!(
+            Path::new(&words[4]),
+            dest.path().join(".rust-super-skills/skills")
+        );
+        assert!(Path::new(&words[0]).is_absolute());
+        assert!(Path::new(&words[4]).is_absolute());
+    }
+
+    #[test]
+    fn hooks_skip_unverified_and_plugin_targets() {
+        let fixture = project_with_sources(Vec::new());
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Codex, Target::Opencode], false, false);
+        opts.dest = dest.path().to_path_buf();
+        opts.hooks = true;
+        let report = install(&fixture.project, &opts).unwrap();
+        assert!(report.ok());
+        assert!(!dest.path().join(".codex/hooks.json").exists());
+        assert!(
+            report
+                .skipped
+                .iter()
+                .any(|message| message.contains("codex") && message.contains("unverified")),
+            "{:?}",
+            report.skipped
+        );
+        assert!(
+            report
+                .skipped
+                .iter()
+                .any(|message| message.contains("opencode") && message.contains("plugin")),
+            "{:?}",
+            report.skipped
+        );
+    }
+
+    #[test]
+    fn hooks_are_not_installed_without_the_flag() {
+        let fixture = project_with_sources(Vec::new());
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Claude], false, false);
+        opts.dest = dest.path().to_path_buf();
+        let report = install(&fixture.project, &opts).unwrap();
+        assert!(report.ok());
+        assert!(!dest.path().join(".claude/settings.json").exists());
+        assert!(report.skipped.is_empty());
+    }
+
+    #[test]
+    fn hooks_refuse_invalid_settings_before_writing() {
+        let fixture = project_with_sources(Vec::new());
+        let dest = tempfile::tempdir().unwrap();
+        let config = dest.path().join(".claude/settings.json");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, "{ not json").unwrap();
+        let mut opts = options(vec![Target::Claude], false, false);
+        opts.dest = dest.path().to_path_buf();
+        opts.hooks = true;
+        opts.with_cli = true;
+
+        let err = install(&fixture.project, &opts).unwrap_err().to_string();
+        assert!(err.contains("invalid JSON"), "{err}");
+        assert_eq!(
+            fs::read_dir(dest.path()).unwrap().count(),
+            1,
+            "the pre-flight must reject before writing anything else"
+        );
+        assert_eq!(fs::read_to_string(&config).unwrap(), "{ not json");
+
+        // --check reports it as a conflict instead of failing the whole run.
+        let check = install(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                ..opts
+            },
+        )
+        .unwrap();
+        assert!(!check.ok());
+        assert!(
+            check
+                .conflicts
+                .iter()
+                .any(|conflict| conflict.contains("invalid JSON")),
+            "{:?}",
+            check.conflicts
+        );
+    }
+
+    #[test]
+    fn hooks_are_merged_into_global_roots() {
+        let fixture = project_with_sources(Vec::new());
+        let home = tempfile::tempdir().unwrap();
+        let env = GlobalEnv {
+            home: home.path().to_path_buf(),
+            vars: BTreeMap::new(),
+        };
+        let mut opts = options(vec![Target::Claude], false, false);
+        opts.hooks = true;
+        opts.with_cli = true;
+
+        let reports = install_global(&fixture.project, &opts, &env).unwrap();
+        assert!(reports.iter().all(InstallReport::ok), "{reports:?}");
+        let settings = home.path().join(".claude/settings.json");
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&settings).unwrap()).unwrap();
+        assert_eq!(hook_commands(&value, "UserPromptSubmit").len(), 1);
+
+        let check = install_global(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                ..opts
+            },
+            &env,
+        )
+        .unwrap();
+        assert!(check.iter().all(InstallReport::ok), "{check:?}");
+    }
+
+    #[test]
+    fn hooks_require_an_executable_cli() {
+        let opts = options(vec![Target::Claude], false, false);
+        assert!(
+            ensure_hook_binary(&opts, None)
+                .unwrap_err()
+                .to_string()
+                .contains("needs an executable `ruststack`")
+        );
+
+        // A ruststack on PATH satisfies the requirement...
+        let bin = tempfile::tempdir().unwrap();
+        let fake = bin
+            .path()
+            .join(format!("ruststack{}", std::env::consts::EXE_SUFFIX));
+        fs::write(&fake, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = std::ffi::OsString::from(bin.path());
+        assert_eq!(ruststack_on_path(Some(&path)), Some(fake.clone()));
+        assert!(ensure_hook_binary(&opts, Some(&path)).is_ok());
+
+        // ...and so does --with-cli, which ships the binary.
+        assert!(
+            ensure_hook_binary(
+                &InstallOptions {
+                    with_cli: true,
+                    ..opts
+                },
+                None
+            )
+            .is_ok()
+        );
+
+        // A non-executable match is not enough.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&fake, fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(ruststack_on_path(Some(&path)), None);
+        }
+    }
+
+    #[test]
+    fn hooks_are_not_marked_in_the_manifest_when_no_target_wires_one() {
+        let fixture = project_with_sources(Vec::new());
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Codex], false, false);
+        opts.dest = dest.path().to_path_buf();
+        opts.hooks = true;
+        let report = install(&fixture.project, &opts).unwrap();
+        assert!(report.ok());
+        let manifest: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(dest.path().join(".rust-super-skills/manifest.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(manifest.get("hooks").is_none(), "{manifest}");
+    }
+
+    #[test]
+    fn hooks_preserve_large_integers() {
+        let fixture = project_with_sources(Vec::new());
+        let dest = tempfile::tempdir().unwrap();
+        let config = dest.path().join(".claude/settings.json");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, r#"{"big": 123456789012345678901234567890}"#).unwrap();
+        let mut opts = options(vec![Target::Claude], false, false);
+        opts.dest = dest.path().to_path_buf();
+        opts.hooks = true;
+        opts.with_cli = true;
+        install(&fixture.project, &opts).unwrap();
+        let text = fs::read_to_string(&config).unwrap();
+        assert!(
+            text.contains("123456789012345678901234567890"),
+            "the big integer must not become a float: {text}"
+        );
+    }
+
+    #[test]
+    fn hooks_null_values_name_the_config_file() {
+        let fixture = project_with_sources(Vec::new());
+        for (content, expected) in [
+            (r#"{"hooks": null}"#, "hooks"),
+            (
+                r#"{"hooks": {"UserPromptSubmit": null}}"#,
+                "UserPromptSubmit",
+            ),
+        ] {
+            let dest = tempfile::tempdir().unwrap();
+            let config = dest.path().join(".claude/settings.json");
+            fs::create_dir_all(config.parent().unwrap()).unwrap();
+            fs::write(&config, content).unwrap();
+            let mut opts = options(vec![Target::Claude], false, false);
+            opts.dest = dest.path().to_path_buf();
+            opts.hooks = true;
+            opts.with_cli = true;
+            let err = format!("{:#}", install(&fixture.project, &opts).unwrap_err());
+            assert!(err.contains(".claude/settings.json"), "{err}");
+            assert!(err.contains(expected), "{err}");
+            assert_eq!(fs::read_to_string(&config).unwrap(), content);
+        }
+    }
+
+    #[test]
+    fn windows_quoting_round_trips_paths_with_spaces_and_backslashes() {
+        let path = r"C:\Users\John Doe\bin\ruststack.exe";
+        let quoted = quote_arg_for(path, true);
+        assert_eq!(quoted, r#""C:\Users\John Doe\bin\ruststack.exe""#);
+        let command = format!(r#"{quoted} hook claude --skills-root "C:\specs""#);
+        let words = shell_words(&command);
+        assert_eq!(words[0], path);
+        assert!(is_our_hook(&command, "claude"), "{words:?}");
+    }
+
+    #[test]
+    fn windows_quoting_doubles_backslashes_before_a_quote() {
+        // A trailing backslash must be doubled before the closing quote.
+        let quoted = quote_arg_for(r"C:\dir\", true);
+        assert_eq!(quoted, r#""C:\dir\\""#);
+        assert_eq!(shell_words(&quoted)[0], r"C:\dir\");
+
+        // An embedded quote keeps the backslashes that do not precede it.
+        let quoted = quote_arg_for(r#"C:\a"b"#, true);
+        assert_eq!(quoted, r#""C:\a\"b""#);
+        assert_eq!(shell_words(&quoted)[0], r#"C:\a"b"#);
+    }
+
+    #[test]
+    fn posix_quoting_round_trips_paths_with_spaces_and_quotes() {
+        for path in ["/tmp/a b/ruststack", "/tmp/it's/ruststack"] {
+            let quoted = quote_arg_for(path, false);
+            assert_eq!(shell_words(&quoted)[0], path, "{quoted}");
+            assert!(is_our_hook(&format!("{quoted} hook gemini"), "gemini"));
         }
     }
 }

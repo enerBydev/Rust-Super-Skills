@@ -15,6 +15,7 @@
 #   --link               symlink instead of copying (Unix)
 #   --with-references    copy the knowledge snapshot
 #   --with-cli           ship the ruststack binary inside the pack
+#   --hooks              merge prompt-hook settings into each CLI config
 #   --max-bundle-bytes N byte budget for the snapshot
 #   --force              overwrite differing files
 #   --check              verify an existing install instead of writing
@@ -31,7 +32,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 usage() {
-    sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -45,6 +46,7 @@ global=0
 link=0
 with_references=0
 with_cli=0
+hooks=0
 max_bundle_bytes=""
 force=0
 check=0
@@ -60,6 +62,7 @@ while [ $# -gt 0 ]; do
         --link) link=1; shift ;;
         --with-references) with_references=1; shift ;;
         --with-cli) with_cli=1; shift ;;
+        --hooks) hooks=1; shift ;;
         --max-bundle-bytes) [ $# -ge 2 ] || die "--max-bundle-bytes requires a value"; max_bundle_bytes="$2"; shift 2 ;;
         --force) force=1; shift ;;
         --check) check=1; shift ;;
@@ -78,6 +81,7 @@ if [ "$global" = 1 ]; then install_args+=(--global); fi
 if [ "$link" = 1 ]; then install_args+=(--link); fi
 if [ "$with_references" = 1 ]; then install_args+=(--with-references); fi
 if [ "$with_cli" = 1 ]; then install_args+=(--with-cli); fi
+if [ "$hooks" = 1 ]; then install_args+=(--hooks); fi
 if [ "$force" = 1 ]; then install_args+=(--force); fi
 if [ "$check" = 1 ]; then install_args+=(--check); fi
 

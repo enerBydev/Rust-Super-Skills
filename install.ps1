@@ -33,6 +33,7 @@ param(
     [switch]$Link,
     [switch]$WithReferences,
     [switch]$WithCli,
+    [switch]$Hooks,
     [string]$MaxBundleBytes,
     [switch]$Force,
     [switch]$Check,
@@ -64,6 +65,7 @@ if ($Global) { $installArgs += "--global" }
 if ($Link) { $installArgs += "--link" }
 if ($WithReferences) { $installArgs += "--with-references" }
 if ($WithCli) { $installArgs += "--with-cli" }
+if ($Hooks) { $installArgs += "--hooks" }
 if ($Force) { $installArgs += "--force" }
 if ($Check) { $installArgs += "--check" }
 
