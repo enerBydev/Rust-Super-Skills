@@ -205,7 +205,7 @@ fn adapter_contract_rejects_router_bypass_mutants() {
 }
 
 #[test]
-fn opencode_plugin_routes_rust_prompts_from_installed_metadata() {
+fn opencode_plugin_delegates_routing_to_ruststack() {
     let root = workspace_root();
     let source =
         std::fs::read_to_string(root.join("adapters/opencode/plugins/rust-super-skills/index.js"))
@@ -214,22 +214,35 @@ fn opencode_plugin_routes_rust_prompts_from_installed_metadata() {
         "const ROUTER_ID = \"rust-super-skills\"",
         "export default Plugin.define({",
         "id: ROUTER_ID",
+        "const ROUTE_TIMEOUT_MS = 1500",
+        "const ROUTE_KILL_GRACE_MS = 250",
+        "const TIMEOUT = Symbol(\"route timeout\")",
         "const RUST_FALLBACK = /\\b(?:rust|cargo)\\b|\\.rs\\b/i",
-        "function hasRustSignal",
-        "parseList(routerSource, \"triggers\")",
-        "const GENERIC_TRIGGERS = new Set([",
-        "function triggerWeight",
+        "const BIN_RELATIVE = \".rust-super-skills/bin\"",
+        "Bun.env?.RUSTSTACK_BIN",
+        "Bun.which?.(\"ruststack\")",
         "ctx.session.hook(\"prompt\"",
         "ctx.skill.list()",
         "Array.isArray(result) ? result : result?.data",
-        "Bun.file(router.path).text()",
-        "Bun.file(skill.path).text()",
-        "parseList(routerSource, \"related\")",
-        "parseList(source, \"triggers\")",
-        "function matchesTrigger",
-        "function scoreTriggers",
-        "const attachments = [ROUTER_ID]",
-        "attachments.push(routing.winner)",
+        "const ARG_FALLBACK_LIMIT = 32 * 1024",
+        "const args = [binary, \"route\", \"--json\", \"--limit\", \"0\"]",
+        "args.push(\"--stdin\")",
+        "args.push(\"--router\", router)",
+        "args.push(\"--\", query)",
+        "args.push(\"--skill\", path)",
+        "Bun.spawn(args,",
+        "proc.stdin?.write(query)",
+        "if (outcome.code === 2)",
+        "warnCliRejectedStdin()",
+        "console.warn(",
+        "Promise.race([reading, deadline])",
+        "proc.kill?.(\"SIGTERM\")",
+        "proc.kill?.(\"SIGKILL\")",
+        "reader.cancel()",
+        "Number.isFinite(candidate.score)",
+        "catalogIds.has(candidate.skill)",
+        "packSkillPaths(catalog, router)",
+        "function attachmentsFor",
         "selected.push({ id })",
     ] {
         assert!(source.contains(required), "plugin is missing `{required}`");
@@ -240,8 +253,9 @@ fn opencode_plugin_routes_rust_prompts_from_installed_metadata() {
         "plugin must have one attachment mutation site"
     );
     assert_eq!(
-        source.matches("attachments.push(routing.winner)").count(),
-        1
+        source.matches("Bun.spawn(").count(),
+        1,
+        "plugin must have one controlled subprocess site"
     );
     assert!(source.matches("catch {").count() >= 3);
     for domain in domain_names(&root) {
@@ -262,15 +276,110 @@ fn opencode_plugin_routes_rust_prompts_from_installed_metadata() {
         "const RUST_SIGNAL",
         "fetch(",
         "Bun.write",
-        "Bun.spawn",
         "Bun.$",
         "node:child_process",
+        "GENERIC_TRIGGERS",
+        "triggerWeight",
+        "scoreTriggers",
+        "matchesTrigger",
+        "parseList",
+        "Bun.file(router.path)",
+        "Bun.file(skill.path)",
+        "\"triggers\"",
+        "\"related\"",
     ] {
         assert!(
             !source.contains(forbidden),
             "plugin must not contain `{forbidden}`"
         );
     }
+}
+
+/// The plugin suite is the behavioral half of the adapter contract: it drives
+/// the real binary and the shared routing corpus. Skipped where node is absent.
+#[cfg(unix)]
+#[test]
+fn opencode_plugin_behavior_passes_its_node_suite() {
+    let root = workspace_root();
+    if Command::new("node").arg("--version").output().is_err() {
+        eprintln!("skipping: node is not available");
+        return;
+    }
+    let output = Command::new("node")
+        .args([
+            "--test",
+            "adapters/opencode/plugins/rust-super-skills/index.test.js",
+        ])
+        .current_dir(&root)
+        .env("RUSTSTACK_BIN", env!("CARGO_BIN_EXE_ruststack"))
+        .output()
+        .expect("run node --test");
+    assert!(
+        output.status.success(),
+        "node --test failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Every SKILL.md the pack ships, router first.
+fn pack_skill_paths(root: &Path) -> Vec<String> {
+    let mut paths = vec![root.join("SKILL.md").to_string_lossy().into_owned()];
+    let mut entries: Vec<_> = std::fs::read_dir(root.join("skills"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        paths.push(entry.path().join("SKILL.md").to_string_lossy().into_owned());
+    }
+    paths
+}
+
+#[test]
+fn route_skill_paths_are_read_only_and_ignore_root() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    let mut args: Vec<String> = vec![
+        "--root".into(),
+        "/definitely/not/a/pack".into(),
+        "--json".into(),
+        "route".into(),
+        "--stdin".into(),
+        "--limit".into(),
+        "0".into(),
+    ];
+    for path in pack_skill_paths(&root) {
+        args.push("--skill".into());
+        args.push(path);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = run_with_stdin(dest.path(), &args, "borrow checker");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        value["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate["skill"] == "rust-core"),
+        "{value}"
+    );
+    // The fast path must not discover the (bogus) pack, write metrics or
+    // create any file in the destination.
+    assert_eq!(std::fs::read_dir(dest.path()).unwrap().count(), 0);
+    assert!(!dest.path().join(".ruststack").exists());
+}
+
+#[test]
+fn route_without_skill_paths_still_needs_a_pack() {
+    let dest = tempfile::tempdir().unwrap();
+    let output = run(dest.path(), &["--json", "route", "rust"]);
+    assert!(!output.status.success());
 }
 
 #[test]
@@ -333,6 +442,16 @@ fn every_json_report_carries_schema_version() {
     }
 }
 
+/// Copy the pack's capability matrix into a temporary pack.
+fn write_capabilities(root: &Path) {
+    std::fs::create_dir_all(root.join("adapters")).unwrap();
+    std::fs::copy(
+        workspace_root().join("adapters/capabilities.toml"),
+        root.join("adapters/capabilities.toml"),
+    )
+    .unwrap();
+}
+
 /// Minimal pack that passes `validate` once a skill is scaffolded into it.
 fn valid_pack() -> tempfile::TempDir {
     let pack = test_pack();
@@ -348,6 +467,7 @@ fn valid_pack() -> tempfile::TempDir {
     std::fs::create_dir_all(root.join("adapters/aider")).unwrap();
     std::fs::create_dir_all(root.join("adapters/commands")).unwrap();
     std::fs::create_dir_all(root.join("adapters/opencode/plugins/rust-super-skills")).unwrap();
+    write_capabilities(root);
     for (path, content) in [
         ("adapters/AGENTS.md", "# Rust Super Skills\n"),
         ("adapters/CLAUDE.md", "# Rust Super Skills\n"),
@@ -498,6 +618,20 @@ fn installs_each_new_adapter_and_check_verifies_it() {
                 .is_file(),
             "{target}: missing the portable router"
         );
+        if target == "aider" {
+            assert!(
+                dest.path().join(".aider.conf.yml").is_file(),
+                "aider: missing the always-on config"
+            );
+        }
+        if target == "zed" || target == "amp" {
+            assert!(
+                dest.path()
+                    .join(".agents/skills/rust-core/SKILL.md")
+                    .is_file(),
+                "{target}: missing the shared skills directory"
+            );
+        }
 
         let check = run(
             &root,
@@ -517,6 +651,65 @@ fn installs_each_new_adapter_and_check_verifies_it() {
     }
 }
 
+#[test]
+fn aider_install_merges_an_existing_config_and_check_is_idempotent() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    let dest_arg = dest.path().to_str().unwrap();
+    let config = dest.path().join(".aider.conf.yml");
+    // An indentless block list is what Python's yaml.dump emits.
+    std::fs::write(
+        &config,
+        "# mine\nmodel: gpt-5\nread:\n- docs/design.md\n- \"notes/other.md\"\nother:\n  nested: true\n",
+    )
+    .unwrap();
+
+    let output = run(&root, &["install", "--target", "aider", "--dest", dest_arg]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        "# mine\nmodel: gpt-5\nread:\n- docs/design.md\n- \"notes/other.md\"\n- CONVENTIONS.md\nother:\n  nested: true\n"
+    );
+
+    let check = run(
+        &root,
+        &[
+            "install", "--target", "aider", "--dest", dest_arg, "--check",
+        ],
+    );
+    assert!(
+        check.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
+fn aider_install_rejects_an_unsupported_read_value() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    std::fs::write(dest.path().join(".aider.conf.yml"), "read:\n  a: b\n").unwrap();
+    let output = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "aider",
+            "--dest",
+            dest.path().to_str().unwrap(),
+        ],
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("mapping"), "{stderr}");
+    // The pre-flight rejected it before writing anything else.
+    assert_eq!(std::fs::read_dir(dest.path()).unwrap().count(), 1);
+}
 #[test]
 fn install_with_cli_ships_the_real_binary() {
     let root = workspace_root();
@@ -600,7 +793,8 @@ fn install_global_uses_each_cli_config_root() {
             .expect("run ruststack")
     };
 
-    let output = run_global(&["install", "--target", "opencode,claude,copilot", "--global"]);
+    let targets = "opencode,claude,codex,gemini,copilot";
+    let output = run_global(&["install", "--target", targets, "--global"]);
     assert!(
         output.status.success(),
         "stderr: {}",
@@ -618,25 +812,105 @@ fn install_global_uses_each_cli_config_root() {
             .join(".claude/skills/rust-core/SKILL.md")
             .is_file()
     );
+    assert!(home.path().join(".codex/AGENTS.md").is_file());
+    assert!(home.path().join(".gemini/GEMINI.md").is_file());
     assert!(
         home.path()
             .join(".copilot/copilot-instructions.md")
             .is_file()
     );
+    // Native skills: each CLI namespace plus the shared ~/.agents/skills
+    // written once for Codex.
+    for dir in [".copilot/skills", ".gemini/skills", ".agents/skills"] {
+        assert!(
+            home.path().join(dir).join("rust-core/SKILL.md").is_file(),
+            "missing {dir}"
+        );
+    }
 
-    let check = run_global(&[
-        "install",
-        "--target",
-        "opencode,claude,copilot",
-        "--global",
-        "--check",
-    ]);
+    let check = run_global(&["install", "--target", targets, "--global", "--check"]);
     assert!(
         check.status.success(),
         "stdout: {}\nstderr: {}",
         String::from_utf8_lossy(&check.stdout),
         String::from_utf8_lossy(&check.stderr)
     );
+}
+
+/// Every path under `root` with its content (empty for directories), sorted:
+/// a failed install must leave the whole tree byte-identical.
+fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
+    fn visit(root: &Path, dir: &Path, entries: &mut Vec<(String, Vec<u8>)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path.strip_prefix(root).unwrap().display().to_string();
+            if path.is_dir() {
+                entries.push((relative, Vec::new()));
+                visit(root, &path, entries);
+            } else {
+                entries.push((relative, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut entries = Vec::new();
+    visit(root, root, &mut entries);
+    entries.sort();
+    entries
+}
+
+#[test]
+fn install_global_hooks_preflight_every_root_before_writing() {
+    let root = workspace_root();
+    let home = tempfile::tempdir().unwrap();
+    let xdg = tempfile::tempdir().unwrap();
+    // Claude's settings are valid: the pre-flight computes its merged hook...
+    let claude = home.path().join(".claude/settings.json");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(&claude, "{\"hooks\":{}}\n").unwrap();
+    // ...but Gemini's are malformed, so the whole install must abort.
+    let gemini = home.path().join(".gemini/settings.json");
+    std::fs::create_dir_all(gemini.parent().unwrap()).unwrap();
+    std::fs::write(&gemini, "{ not json").unwrap();
+    let before = tree(home.path());
+
+    let output = Command::new(env!("CARGO_BIN_EXE_ruststack"))
+        .args([
+            "install",
+            "--global",
+            "--target",
+            "claude,gemini",
+            "--hooks",
+            "--with-cli",
+        ])
+        .env_remove("RUSTSTACK_LOCK_DIGEST")
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("XDG_CONFIG_HOME", xdg.path())
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .env_remove("COPILOT_HOME")
+        .current_dir(&root)
+        .output()
+        .expect("run ruststack");
+
+    assert!(
+        !output.status.success(),
+        "the malformed settings must abort"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("invalid JSON"), "{stderr}");
+    assert_eq!(
+        tree(home.path()),
+        before,
+        "a failed pre-flight must not modify any file of any target"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&claude).unwrap(),
+        "{\"hooks\":{}}\n",
+        "claude's hook must not be merged before gemini is validated"
+    );
+    assert!(!home.path().join(".claude/CLAUDE.md").exists());
+    assert!(!home.path().join(".gemini/GEMINI.md").exists());
 }
 
 #[cfg(unix)]
@@ -680,6 +954,7 @@ fn install_link_creates_symlinks_and_check_passes() {
 fn install_max_bundle_bytes_flag_overrides_the_pack_budget() {
     let pack = test_pack();
     std::fs::create_dir_all(pack.path().join("adapters")).unwrap();
+    write_capabilities(pack.path());
     std::fs::write(
         pack.path().join("adapters/AGENTS.md"),
         "# Rust Super Skills\n",
@@ -912,6 +1187,10 @@ fn verify_digest_anchor_from_flag_and_env() {
 
 /// Run the binary with stdin piped, for protocol servers.
 fn run_with_stdin(cwd: &Path, args: &[&str], input: &str) -> Output {
+    run_with_stdin_bytes(cwd, args, input.as_bytes())
+}
+
+fn run_with_stdin_bytes(cwd: &Path, args: &[&str], input: &[u8]) -> Output {
     use std::io::Write;
     use std::process::Stdio;
 
@@ -923,12 +1202,7 @@ fn run_with_stdin(cwd: &Path, args: &[&str], input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn ruststack");
-    child
-        .stdin
-        .as_mut()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    child.stdin.as_mut().unwrap().write_all(input).unwrap();
     child.wait_with_output().expect("wait for ruststack")
 }
 
@@ -1077,7 +1351,7 @@ fn mcp_serves_initialize_tools_and_search_over_stdio() {
         .collect();
     assert_eq!(responses.len(), 4, "{stdout}");
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "ruststack");
-    assert_eq!(responses[1]["result"]["tools"].as_array().unwrap().len(), 3);
+    assert_eq!(responses[1]["result"]["tools"].as_array().unwrap().len(), 6);
     let search: serde_json::Value = serde_json::from_str(
         responses[2]["result"]["content"][0]["text"]
             .as_str()
@@ -1086,4 +1360,684 @@ fn mcp_serves_initialize_tools_and_search_over_stdio() {
     .unwrap();
     assert_eq!(search["hits"].as_array().unwrap().len(), 1);
     assert_eq!(responses[3]["result"]["isError"], false);
+}
+
+#[test]
+fn mcp_serves_skill_tools_and_resources_over_stdio() {
+    let pack = test_pack();
+    std::fs::create_dir_all(pack.path().join("skills/rust-core")).unwrap();
+    std::fs::write(
+        pack.path().join("skills/rust-core/SKILL.md"),
+        "---\nname: rust-core\ndescription: core skill\ndomain: core\ntriggers: [rust, borrow checker]\n---\n# Core\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(pack.path().join("references/core/demo")).unwrap();
+    std::fs::write(pack.path().join("references/core/demo/doc.md"), "signal\n").unwrap();
+
+    let input = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"list_skills\",\"arguments\":{}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_skill\",\"arguments\":{\"name\":\"rust-core\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"get_skill\",\"arguments\":{\"name\":\"../etc/passwd\"}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"route_and_load\",\"arguments\":{\"query\":\"borrow checker\",\"max_skills\":1,\"token_budget\":8}}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"resources/list\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"resources/read\",\"params\":{\"uri\":\"skill://rust-core/SKILL.md\"}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"resources/read\",\"params\":{\"uri\":\"skill://../etc/passwd/SKILL.md\"}}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"resources/read\",\"params\":{\"uri\":\"skill://missing/SKILL.md\"}}\n",
+        "[{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"ping\"}]\n"
+    );
+    let output = run_with_stdin(pack.path(), &["mcp"], input);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let responses: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(responses.len(), 10, "{stdout}");
+    assert!(responses[0]["result"]["capabilities"]["resources"].is_object());
+
+    let listed: serde_json::Value = serde_json::from_str(
+        responses[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        listed["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|skill| skill["name"] == "rust-core" && skill["domain"] == "core")
+    );
+
+    let skill: serde_json::Value = serde_json::from_str(
+        responses[2]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let expected = std::fs::read_to_string(pack.path().join("skills/rust-core/SKILL.md")).unwrap();
+    assert_eq!(skill["content"], expected);
+    assert!(
+        skill["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|path| path == "references/core/demo")
+    );
+
+    assert_eq!(responses[3]["error"]["code"], -32602);
+
+    let loaded: serde_json::Value = serde_json::from_str(
+        responses[4]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(loaded["truncated"], true);
+    assert!(loaded["estimated_tokens"].as_u64().unwrap() <= 8);
+
+    assert!(
+        responses[5]["result"]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|resource| resource["uri"] == "skill://rust-core/SKILL.md")
+    );
+    assert_eq!(responses[6]["result"]["contents"][0]["text"], expected);
+    assert_eq!(responses[7]["error"]["code"], -32602);
+    assert_eq!(responses[8]["error"]["code"], -32002);
+    assert_eq!(responses[9]["error"]["code"], -32600);
+}
+
+#[test]
+fn mcp_survives_invalid_utf8_on_stdin() {
+    let pack = test_pack();
+    let mut input = vec![0xff, 0xfe, b'\n'];
+    input.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
+    let output = run_with_stdin_bytes(pack.path(), &["mcp"], &input);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let responses: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(responses.len(), 2, "{stdout}");
+    assert_eq!(responses[0]["error"]["code"], -32700);
+    assert_eq!(responses[1]["result"], serde_json::json!({}));
+}
+// ── `hook` ──────────────────────────────────────────────────────────────────
+
+fn hook_fixture(agent: &str) -> String {
+    std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/hooks")
+            .join(format!("{agent}.json")),
+    )
+    .unwrap()
+}
+
+const HOOK_ROUTER: &str = "---\nname: rust-super-skills\ndescription: router\ntriggers: [rust]\nrelated: [rust-core]\n---\n# Router\nHOOK-ROUTER-CANARY\n";
+const HOOK_DOMAIN: &str = "---\nname: rust-core\ndescription: core\ntriggers: [borrow checker]\n---\n# Core\nHOOK-DOMAIN-CANARY: name the moved value.\n";
+
+/// Minimal pack whose router and domain both match the fixture prompts.
+fn hook_pack() -> tempfile::TempDir {
+    let pack = tempfile::tempdir().unwrap();
+    std::fs::write(pack.path().join("SKILL.md"), HOOK_ROUTER).unwrap();
+    std::fs::create_dir_all(pack.path().join("sources")).unwrap();
+    std::fs::write(pack.path().join("sources/sources.toml"), "").unwrap();
+    std::fs::create_dir_all(pack.path().join("skills/rust-core")).unwrap();
+    std::fs::write(pack.path().join("skills/rust-core/SKILL.md"), HOOK_DOMAIN).unwrap();
+    pack
+}
+
+fn run_hook(pack: &Path, agent: &str, payload: &str) -> Output {
+    run_with_stdin(pack, &["hook", agent], payload)
+}
+
+#[test]
+fn hook_emits_each_agent_format_with_the_domain_canary() {
+    let pack = hook_pack();
+    for agent in ["claude", "codex", "gemini", "copilot"] {
+        let output = run_hook(pack.path(), agent, &hook_fixture(agent));
+        assert!(
+            output.status.success(),
+            "{agent}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let value: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+                panic!(
+                    "{agent}: invalid JSON ({err}): {}",
+                    String::from_utf8_lossy(&output.stdout)
+                )
+            });
+        let context = if agent == "copilot" {
+            value["additionalContext"].as_str().unwrap()
+        } else {
+            value["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap()
+        };
+        assert!(context.contains("HOOK-ROUTER-CANARY"), "{agent}: {context}");
+        assert!(context.contains("HOOK-DOMAIN-CANARY"), "{agent}: {context}");
+        match agent {
+            "claude" | "codex" => {
+                assert_eq!(
+                    value["hookSpecificOutput"]["hookEventName"],
+                    "UserPromptSubmit"
+                )
+            }
+            "gemini" => assert!(
+                value["hookSpecificOutput"].get("hookEventName").is_none(),
+                "gemini documented schema has no hookEventName: {value}"
+            ),
+            _ => {}
+        }
+    }
+
+    let output = run_hook(pack.path(), "opencode", &hook_fixture("opencode"));
+    assert!(output.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({"skills":[{"id":"rust-super-skills"},{"id":"rust-core"}]})
+    );
+}
+
+#[test]
+fn hook_fails_open_with_empty_output() {
+    let pack = hook_pack();
+    let cases = [
+        ("claude", "{not json".to_string()),
+        ("claude", r#"{"prompt":"how is the weather"}"#.to_string()),
+        ("claude", "{}".to_string()),
+    ];
+    for (agent, payload) in cases {
+        let output = run_hook(pack.path(), agent, &payload);
+        assert!(output.status.success(), "{agent}");
+        assert!(
+            output.stdout.is_empty(),
+            "{agent}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+
+    // An unknown agent never reads stdin or writes output.
+    let output = run(pack.path(), &["hook", "nope"]);
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+
+    // No pack on disk: still exit 0 with no output.
+    let empty = tempfile::tempdir().unwrap();
+    let output = run_hook(empty.path(), "claude", &hook_fixture("claude"));
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn hook_logs_activation_with_hash_and_without_the_prompt() {
+    let pack = hook_pack();
+    let marker = "MARKER-4c2e";
+    let prompt = format!("fix a rust borrow checker error {marker}");
+    let payload = serde_json::json!({ "prompt": prompt }).to_string();
+    let output = run_hook(pack.path(), "claude", &payload);
+    assert!(output.status.success());
+    assert!(!output.stdout.is_empty());
+
+    let log =
+        std::fs::read_to_string(pack.path().join(".rust-super-skills/activation.jsonl")).unwrap();
+    assert!(
+        !log.contains(marker),
+        "the prompt must not be logged: {log}"
+    );
+    let record: serde_json::Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        record["skills"],
+        serde_json::json!(["rust-super-skills", "rust-core"])
+    );
+    assert_eq!(record["version"], env!("CARGO_PKG_VERSION"));
+    assert!(record["score"].is_u64());
+    assert!(record["ts"].is_string());
+    let expected: String = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(prompt.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    assert_eq!(record["prompt_sha256"], expected);
+}
+/// Poll a child until it exits or the deadline passes; kill it on timeout.
+fn wait_with_deadline(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+) -> Option<std::process::ExitStatus> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Some(status);
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Spawn a hook with piped stdio, feed the payload and close stdin.
+fn spawn_hook(pack: &Path, agent: &str, payload: &str) -> std::process::Child {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ruststack"))
+        .args(["hook", agent, "--root", pack.to_str().unwrap()])
+        .current_dir(pack)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn hook");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(payload.as_bytes())
+        .unwrap();
+    child.stdin.take();
+    child
+}
+
+#[test]
+fn hook_deadline_covers_the_stdout_write() {
+    let pack = hook_pack();
+    // 2 MiB cannot fit in the stdout pipe buffer, so the final write blocks
+    // unless the deadline covers it.
+    let big = format!(
+        "---\nname: rust-super-skills\ndescription: router\ntriggers: [rust]\nrelated: []\n---\n# Router\n{}",
+        "x".repeat(2 * 1024 * 1024)
+    );
+    std::fs::write(pack.path().join("SKILL.md"), big).unwrap();
+
+    let mut child = spawn_hook(pack.path(), "claude", &hook_fixture("claude"));
+    let started = std::time::Instant::now();
+    let status = wait_with_deadline(&mut child, std::time::Duration::from_secs(3))
+        .expect("an unconsumed stdout write must be cut at the deadline");
+    assert!(status.success());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "hook exceeded the deadline: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn hook_closed_stdout_pipe_is_fail_open() {
+    use std::io::Write;
+    let pack = hook_pack();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ruststack"))
+        .args(["hook", "claude", "--root", pack.path().to_str().unwrap()])
+        .current_dir(pack.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn hook");
+    // Close the read end before the payload arrives: the write gets EPIPE.
+    drop(child.stdout.take());
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(hook_fixture("claude").as_bytes()).unwrap();
+    drop(stdin);
+
+    let status = wait_with_deadline(&mut child, std::time::Duration::from_secs(3))
+        .expect("a closed pipe must not hang the hook");
+    assert!(status.success());
+}
+
+#[test]
+fn hook_honors_root_from_an_unrelated_directory() {
+    let pack = hook_pack();
+    let cwd = tempfile::tempdir().unwrap();
+    let output = run_with_stdin(
+        cwd.path(),
+        &["hook", "claude", "--root", pack.path().to_str().unwrap()],
+        &hook_fixture("claude"),
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let context = value["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(context.contains("HOOK-DOMAIN-CANARY"), "{context}");
+}
+
+#[test]
+fn hook_ignores_non_utf8_stdin() {
+    let pack = hook_pack();
+    let output = run_with_stdin_bytes(
+        pack.path(),
+        &["hook", "claude"],
+        &[0xff, 0xfe, 0x00, b'{', b'}'],
+    );
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn concurrent_hook_processes_append_well_formed_log_lines() {
+    let pack = hook_pack();
+    let mut children = Vec::new();
+    for index in 0..8 {
+        let payload = serde_json::json!({
+            "prompt": format!("fix a rust borrow checker error {index}")
+        })
+        .to_string();
+        children.push(spawn_hook(pack.path(), "claude", &payload));
+    }
+    for child in children {
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+    }
+    let log =
+        std::fs::read_to_string(pack.path().join(".rust-super-skills/activation.jsonl")).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 8, "{log}");
+    assert!(
+        lines
+            .iter()
+            .all(|line| serde_json::from_str::<serde_json::Value>(line).is_ok()),
+        "{log}"
+    );
+}
+
+// ── `install --hooks` ───────────────────────────────────────────────────────
+
+#[test]
+fn install_hooks_merges_settings_and_check_is_idempotent() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    let dest_arg = dest.path().to_str().unwrap();
+    std::fs::create_dir_all(dest.path().join(".claude")).unwrap();
+    std::fs::write(
+        dest.path().join(".claude/settings.json"),
+        "{\n  \"model\": \"opus\",\n  \"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"echo pre\"}]}]}\n}\n",
+    )
+    .unwrap();
+
+    let output = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "claude,gemini",
+            "--dest",
+            dest_arg,
+            "--hooks",
+            "--with-cli",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let settings: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dest.path().join(".claude/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(settings["model"], "opus");
+    assert_eq!(
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+        "echo pre"
+    );
+    let command = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(command.contains("ruststack"), "{command}");
+    assert!(command.contains(" hook claude --skills-root "), "{command}");
+    assert!(
+        command
+            .replace('\\', "/")
+            .trim_end_matches('"')
+            .ends_with(".rust-super-skills/skills"),
+        "{command}"
+    );
+
+    let gemini: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dest.path().join(".gemini/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(gemini["hooks"]["BeforeAgent"][0]["matcher"], "*");
+    assert_eq!(
+        gemini["hooks"]["BeforeAgent"][0]["hooks"][0]["name"],
+        "rust-super-skills"
+    );
+    let command = gemini["hooks"]["BeforeAgent"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(command.contains("ruststack"), "{command}");
+    assert!(command.contains(" hook gemini --skills-root "), "{command}");
+
+    let check = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "claude,gemini",
+            "--dest",
+            dest_arg,
+            "--hooks",
+            "--with-cli",
+            "--check",
+        ],
+    );
+    assert!(
+        check.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    // Checking without --hooks reports the manifest mismatch with a hint.
+    let wrong = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "claude,gemini",
+            "--dest",
+            dest_arg,
+            "--check",
+        ],
+    );
+    assert!(!wrong.status.success());
+    let stdout = String::from_utf8_lossy(&wrong.stdout);
+    assert!(stdout.contains("re-run with --hooks"), "{stdout}");
+}
+
+#[test]
+fn install_hooks_skips_clis_without_a_verified_mechanism() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    let output = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "codex,copilot,cursor,opencode",
+            "--dest",
+            dest.path().to_str().unwrap(),
+            "--hooks",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for target in ["codex", "copilot", "cursor"] {
+        assert!(
+            stdout.contains(&format!("{target}: hook mechanism unverified")),
+            "{stdout}"
+        );
+    }
+    assert!(stdout.contains("opencode: hook is the plugin"), "{stdout}");
+    assert!(!dest.path().join(".codex/hooks.json").exists());
+    assert!(!dest.path().join(".github/hooks").exists());
+}
+
+/// Run a hook command the way the host does (shell, payload on stdin) and
+/// return the parsed host output.
+#[cfg(unix)]
+fn run_shell_hook(command: &str, payload: &str, cwd: &Path) -> serde_json::Value {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(payload.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+        panic!(
+            "invalid hook output ({err}): {}",
+            String::from_utf8_lossy(&output.stdout)
+        )
+    })
+}
+
+/// The last command installed for an event.
+#[cfg(unix)]
+fn hook_command<'a>(settings: &'a serde_json::Value, event: &str) -> &'a str {
+    settings["hooks"][event].as_array().unwrap().last().unwrap()["hooks"][0]["command"]
+        .as_str()
+        .unwrap()
+}
+
+/// The documented use case: an ordinary project with only the installed
+/// skills tree (no SKILL.md, sources or references) must still inject the
+/// router and the domain.
+#[cfg(unix)]
+#[test]
+fn installed_hook_injects_with_only_the_skills_tree() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    let output = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "claude",
+            "--dest",
+            dest.path().to_str().unwrap(),
+            "--hooks",
+            "--with-cli",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // No pack, no references: only the installed tree.
+    assert!(!dest.path().join("SKILL.md").exists());
+    assert!(!dest.path().join("sources").exists());
+    assert!(!dest.path().join("references").exists());
+
+    // Mark the installed router and domain so the assertion proves exactly
+    // which documents the hook injected.
+    let skills = dest.path().join(".rust-super-skills/skills");
+    std::fs::write(skills.join("rust-super-skills/SKILL.md"), HOOK_ROUTER).unwrap();
+    std::fs::write(skills.join("rust-core/SKILL.md"), HOOK_DOMAIN).unwrap();
+
+    let settings: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dest.path().join(".claude/settings.json")).unwrap(),
+    )
+    .unwrap();
+    // Run from an unrelated directory: --skills-root is absolute.
+    let cwd = tempfile::tempdir().unwrap();
+    let value = run_shell_hook(
+        hook_command(&settings, "UserPromptSubmit"),
+        &hook_fixture("claude"),
+        cwd.path(),
+    );
+    let context = value["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(context.contains("HOOK-ROUTER-CANARY"), "{context}");
+    assert!(context.contains("HOOK-DOMAIN-CANARY"), "{context}");
+}
+
+#[cfg(unix)]
+#[test]
+fn global_installed_hook_injects_with_only_the_skills_tree() {
+    let root = workspace_root();
+    let home = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ruststack"))
+        .args([
+            "install",
+            "--target",
+            "claude",
+            "--global",
+            "--hooks",
+            "--with-cli",
+        ])
+        .env_remove("RUSTSTACK_LOCK_DIGEST")
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let settings: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(home.path().join(".claude/settings.json")).unwrap(),
+    )
+    .unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let value = run_shell_hook(
+        hook_command(&settings, "UserPromptSubmit"),
+        &hook_fixture("claude"),
+        cwd.path(),
+    );
+    let context = value["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(context.contains("# Rust Super Skills"), "{context}");
+    assert!(context.contains("# Rust Core"), "{context}");
 }

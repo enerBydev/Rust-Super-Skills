@@ -1,10 +1,12 @@
 use anyhow::Result;
 use clap::Parser;
 use ruststack::ask::{self, AskOptions};
+use ruststack::capabilities;
 use ruststack::cli::{Cli, Command, SymbolsAction};
 use ruststack::eval;
 use ruststack::feedback;
 use ruststack::fetch::{self, FetchOptions, UreqTransport};
+use ruststack::hook;
 use ruststack::index;
 use ruststack::install::{self, InstallOptions, InstallReport, Target};
 use ruststack::lint;
@@ -38,6 +40,37 @@ fn main() -> std::process::ExitCode {
 
 /// Run a command, always persisting its metrics (even when it fails).
 fn execute(cli: Cli) -> Result<u8> {
+    // Prompt hooks must fail open even when no pack is discoverable, so they
+    // run before project discovery and never record metrics (the activation
+    // log is the only write).
+    if let Command::Hook { agent, skills_root } = &cli.command {
+        // One deadline covers reading stdin, routing and writing stdout.
+        hook::emit(agent, cli.root.as_deref(), skills_root.as_deref());
+        return Ok(0);
+    }
+
+    // Adapter-facing fast path: explicit SKILL.md paths need no pack on disk,
+    // so the OpenCode plugin can route from any installed layout. It is
+    // read-only, which is why it records no metrics.
+    if let Command::Route {
+        query,
+        limit,
+        skill,
+        router,
+        stdin,
+    } = &cli.command
+        && !skill.is_empty()
+    {
+        let query = route_query(query, *stdin)?;
+        let report = route::run_paths_for(skill, router.as_deref(), &query, *limit);
+        if cli.json {
+            emit_json(&report)?;
+        } else {
+            print!("{}", route::render_human(&report));
+        }
+        return Ok(0);
+    }
+
     let project = Project::discover(cli.root.as_deref())?;
     let mut metrics = MetricsRecorder::new(cli.command.name());
     let span = tracing::info_span!("command", name = cli.command.name());
@@ -149,6 +182,7 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             with_references,
             references_for,
             with_cli,
+            hooks,
             global,
             link,
             max_bundle_bytes,
@@ -161,12 +195,16 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 check: *check,
                 with_references: *with_references,
                 with_cli: *with_cli,
+                hooks: *hooks,
                 references_for: references_for.clone(),
                 link: *link,
                 max_bundle_bytes: *max_bundle_bytes,
             };
             if *global {
-                let env = install::GlobalEnv::from_env()?;
+                let matrix = capabilities::Capabilities::load(
+                    &project.path(capabilities::CAPABILITIES_PATH),
+                )?;
+                let env = install::GlobalEnv::from_env(&matrix)?;
                 let reports = install::install_global(project, &options, &env)?;
                 metrics.incr(
                     "files_written",
@@ -205,6 +243,15 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 }
                 Ok(if report.ok() { 0 } else { 1 })
             }
+        }
+        Command::Capabilities { check } => {
+            let report = capabilities::write_doc(project, *check)?;
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", capabilities::render_doc_report(&report));
+            }
+            Ok(if *check && !report.up_to_date { 1 } else { 0 })
         }
         Command::Status { fail_on_stale } => {
             let report = status::status(project)?;
@@ -353,8 +400,16 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             }
             Ok(0)
         }
-        Command::Route { query, limit } => {
-            let report = route::run(project, query, *limit)?;
+        // Handled before project discovery in `execute`.
+        Command::Hook { .. } => Ok(0),
+        Command::Route {
+            query,
+            limit,
+            stdin,
+            ..
+        } => {
+            let query = route_query(query, *stdin)?;
+            let report = route::run(project, &query, *limit)?;
             metrics.incr("candidates", report.candidates.len() as u64);
             if cli.json {
                 emit_json(&report)?;
@@ -412,6 +467,18 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             Ok(if report.failed > 0 { 1 } else { 0 })
         }
     }
+}
+
+/// Resolve a `route` query from the positional argument or stdin.
+fn route_query(query: &Option<String>, stdin: bool) -> Result<String> {
+    if stdin {
+        let mut buffer = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut buffer)?;
+        return Ok(buffer);
+    }
+    query
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("route needs a query argument or --stdin"))
 }
 
 /// Emit a JSON report. Every CLI report carries a root `schema_version`:

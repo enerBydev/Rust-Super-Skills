@@ -8,6 +8,26 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `hook <agent>`: one prompt hook for Claude Code, Codex, Gemini, Copilot
+  and OpenCode that reuses the deterministic router (router plus at most one
+  domain), fails open on any error and logs activations (prompt hash only) to
+  `.rust-super-skills/activation.jsonl`.
+- `install --hooks`: opt-in merge of the prompt hook into each CLI's settings
+  file (Claude Code `UserPromptSubmit` in `.claude/settings.json`, Gemini CLI
+  `BeforeAgent` in `.gemini/settings.json`, and their global equivalents).
+  User keys and existing hook groups are preserved, a stale entry is replaced
+  instead of duplicated, `--check` is idempotent and the capability matrix
+  declares every verified hook (config, event, agent, doc URL). CLIs without a
+  verified mechanism are reported as skipped. The installed command routes
+  with `--skills-root` over the portable skills tree, so it injects context
+  without a pack checkout or the references snapshot, and `--hooks` refuses to
+  write a hook when neither `--with-cli` nor a `ruststack` on PATH could run
+  it.
+- MCP skill serving: `list_skills`, `get_skill` and `route_and_load` tools
+  plus `skill://<name>/SKILL.md` resources over stdio, with a strict catalog
+  allowlist and token-budget truncation.
+- Shared routing parity corpus (`evals/routing-fixtures.json`, 27 cases)
+  executed by both the Rust router test and the plugin's `node --test` suite.
 - `lint` semantic compile for `rust,compile` fences: `rustc --emit=metadata`
   for self-contained snippets and a scratch Cargo crate (`cargo check
   --offline`) when `deps=` is declared; syntax checking is kept and both
@@ -15,6 +35,19 @@ All notable changes to this project are documented here. The format follows
 - `install --references-for <skill|domain>`: copies only the selected domains
   of the knowledge snapshot and regenerates `INDEX.md`, `llms.txt` and the
   per-domain summaries for that scope.
+- `install`: native skills directories per CLI, declared in the capability
+  matrix: `.agents/skills` (shared by Codex, Gemini CLI, Copilot CLI, Zed, Amp
+  and OpenCode compatibility), `.github/skills` (Copilot), `.gemini/skills`,
+  `.cursor/skills` and `.devin/skills` (Windsurf). Shared directories are
+  written once. `--global` also writes `~/.agents/skills` (Codex),
+  `~/.gemini/skills` and `~/.copilot/skills`.
+- Aider always-on: `install --target aider` merges `read: CONVENTIONS.md` into
+  `.aider.conf.yml` in place. Existing keys, comments and an existing `read`
+  scalar, flow list (single or multi-line) or block list (any consistent
+  indentation, including column 0) are preserved, a second run is a no-op and
+  `--check` verifies the entry. Mappings, block scalars, anchors/tags and
+  duplicate `read` keys fail with an actionable error instead of producing
+  invalid YAML; the merged section is always re-parsed before writing.
 - Knowledge sources for Bevy, Tauri, Embassy, Ratatui, Diesel, SeaORM and
   MoonZoon.
 - Domain skills `rust-macros`, `rust-performance`, `rust-ffi`, `rust-security`,
@@ -88,6 +121,26 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- OpenCode plugin routing has a single source of truth: the plugin calls
+  `ruststack route --json --stdin` instead of re-implementing trigger matching,
+  weights and generic-word filtering in JavaScript. Prompts no longer appear in
+  argv; the positional form is still bounded by the OS argument limit
+  (roughly 128 KiB per argument on Linux, a 32 KiB command line on Windows).
+  The Rust router honors the router's `related` list, and `--router <id>`
+  disambiguates when several packs share one `skills/` directory (foreign
+  routers are ignored). `route --skill <SKILL.md>` ranks explicit installed
+  files without discovering a pack on disk; `--root` is ignored in that mode,
+  while without `--skill` only the `skills/` tree (not the root router) is
+  ranked. A CLI that rejects `--stdin` triggers a warned positional retry for
+  prompts under 32 KiB.
+- Probe harness v2 (`scripts/probe-agents.sh`): scores activation evidence
+  (host attach/`skill` tool > MCP `get_skill`/`route_and_load` > routing rule in
+  context > mention, which is never success), adds `--arm
+  baseline|hook|mcp|rule`, Wilson 95% intervals, n/median/range, exact McNemar
+  paired comparisons, `--json`/`summary.json` with CLI version and model, and
+  extends the matrix to Zed, Windsurf, Continue, Aider, Amp and Antigravity
+  (when its CLI exists). The negative non-Rust probe must run with zero skill
+  attachments.
 - `search` and `scan` avoid the per-line allocations that dominated large
   knowledge snapshots: `search` keeps lines as slices of the file, borrows
   already-lowercase tokens and skips the ASCII fast path for multiline
@@ -110,6 +163,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- OpenCode plugin routing can no longer hang a prompt: the route call races a
+  deadline, escalates `SIGTERM` to `SIGKILL` and cancels stdout. Malformed or
+  foreign candidates are ignored, and a valid report missing the router fails
+  open to the router for Rust-looking prompts.
 - Offline crates.io fetches hash the cached bytes, so `verify` agrees with the
   recorded hash.
 - An empty `--digest` no longer suppresses `RUSTSTACK_LOCK_DIGEST`.

@@ -10,11 +10,13 @@
 //! - [`eval`] / [`feedback`]: test and improve the pack.
 
 pub mod ask;
+pub mod capabilities;
 pub mod cli;
 pub mod config;
 pub mod eval;
 pub mod feedback;
 pub mod fetch;
+pub mod hook;
 pub use ruststack_frontmatter as frontmatter;
 pub mod index;
 pub mod install;

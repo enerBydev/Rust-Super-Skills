@@ -1,0 +1,8 @@
+{
+  "session_id": "sess-gemini-01",
+  "transcript_path": "/home/dev/.gemini/tmp/rust-super-skills/session.json",
+  "cwd": "/home/dev/rust-super-skills",
+  "hook_event_name": "BeforeAgent",
+  "timestamp": "2026-12-13T10:00:00Z",
+  "prompt": "fix a borrow checker error in rust"
+}

@@ -1,0 +1,7 @@
+{
+  "session_id": "sess_01J8Z3C4",
+  "transcript_path": "/home/dev/.claude/projects/rust-super-skills/session.jsonl",
+  "cwd": "/home/dev/rust-super-skills",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "fix a borrow checker error in rust"
+}

@@ -109,6 +109,11 @@ pub enum Command {
         /// `.rust-super-skills/bin/` so agents can search/route without PATH.
         #[arg(long)]
         with_cli: bool,
+        /// Merge the prompt-hook configuration of each CLI into its settings
+        /// file (opt-in). Only CLIs with a verified hook mechanism are
+        /// touched; the rest are reported as skipped.
+        #[arg(long)]
+        hooks: bool,
         /// Install into each CLI's global config directory ($HOME,
         /// $XDG_CONFIG_HOME, $CLAUDE_CONFIG_DIR, $CODEX_HOME, $COPILOT_HOME).
         /// Targets without a verified global path (Cursor, Zed, Windsurf,
@@ -123,6 +128,14 @@ pub enum Command {
         /// (overrides `settings.max_bundle_bytes`).
         #[arg(long, value_name = "BYTES")]
         max_bundle_bytes: Option<u64>,
+    },
+
+    /// Render the capability matrix documentation (per-CLI instructions,
+    /// skills, global roots, hooks and MCP configuration).
+    Capabilities {
+        /// Fail when docs/reference/agents.md is stale instead of writing it.
+        #[arg(long)]
+        check: bool,
     },
 
     /// Show freshness and inventory of the knowledge pack.
@@ -218,13 +231,47 @@ pub enum Command {
         action: SymbolsAction,
     },
 
+    /// Prompt hook for agent CLIs: read the host payload as JSON on stdin
+    /// and print the routing attachment for that host on stdout.
+    ///
+    /// Fail-open: invalid input, an unknown agent, a non-Rust prompt, a
+    /// missing pack or a timeout exit 0 with no output. Never uses the
+    /// network or a shell; the only write is the activation log under
+    /// .rust-super-skills/activation.jsonl.
+    Hook {
+        /// Agent CLI: claude, codex, gemini, copilot or opencode.
+        agent: String,
+        /// Route over this installed skills tree
+        /// (`.rust-super-skills/skills`) instead of discovering a full pack.
+        #[arg(long)]
+        skills_root: Option<PathBuf>,
+    },
+
     /// Rank domain skills for a query using trigger metadata.
+    ///
+    /// Without --skill this ranks the pack's domain skills (the skills/ tree,
+    /// not the root router). With --skill it ranks exactly the given documents
+    /// and applies the router's `related` list when a router is among them;
+    /// --root is then ignored and no pack is discovered.
     Route {
-        /// Task description.
-        query: String,
+        /// Task description (omit with --stdin).
+        #[arg(conflicts_with = "stdin")]
+        query: Option<String>,
         /// Maximum candidates (default follows the router's two-skill rule).
         #[arg(long, default_value_t = 2)]
         limit: usize,
+        /// Read these SKILL.md files instead of discovering a pack on disk.
+        /// Repeatable; adapters that only know installed skill paths use it.
+        #[arg(long = "skill", value_name = "SKILL.md")]
+        skill: Vec<PathBuf>,
+        /// With --skill, the skill id of the authoritative router when
+        /// several packs share a skills/ directory.
+        #[arg(long, value_name = "SKILL")]
+        router: Option<String>,
+        /// Read the query from stdin instead of the command line, so long
+        /// prompts stay out of argv (and out of `ps`).
+        #[arg(long)]
+        stdin: bool,
     },
 
     /// Heuristically scan fetched knowledge for prompt-injection markers.
@@ -273,6 +320,7 @@ impl Command {
             Command::Index { .. } => "index",
             Command::Notice { .. } => "notice",
             Command::Install { .. } => "install",
+            Command::Capabilities { .. } => "capabilities",
             Command::Status { .. } => "status",
             Command::Doctor => "doctor",
             Command::Feedback { .. } => "feedback",
@@ -282,6 +330,7 @@ impl Command {
             Command::Ask { .. } => "ask",
             Command::Mcp => "mcp",
             Command::Symbols { .. } => "symbols",
+            Command::Hook { .. } => "hook",
             Command::Route { .. } => "route",
             Command::Scan { .. } => "scan",
             Command::Metrics => "metrics",
