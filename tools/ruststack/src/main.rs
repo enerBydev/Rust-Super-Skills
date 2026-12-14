@@ -5,6 +5,7 @@ use ruststack::cli::{Cli, Command, SymbolsAction};
 use ruststack::eval;
 use ruststack::feedback;
 use ruststack::fetch::{self, FetchOptions, UreqTransport};
+use ruststack::hook;
 use ruststack::index;
 use ruststack::install::{self, InstallOptions, InstallReport, Target};
 use ruststack::lint;
@@ -38,6 +39,15 @@ fn main() -> std::process::ExitCode {
 
 /// Run a command, always persisting its metrics (even when it fails).
 fn execute(cli: Cli) -> Result<u8> {
+    // Prompt hooks must fail open even when no pack is discoverable, so they
+    // run before project discovery and never record metrics (the activation
+    // log is the only write).
+    if let Command::Hook { agent } = &cli.command {
+        // One deadline covers reading stdin, routing and writing stdout.
+        hook::emit(agent, cli.root.as_deref());
+        return Ok(0);
+    }
+
     // Adapter-facing fast path: explicit SKILL.md paths need no pack on disk,
     // so the OpenCode plugin can route from any installed layout. It is
     // read-only, which is why it records no metrics.
@@ -375,6 +385,8 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             }
             Ok(0)
         }
+        // Handled before project discovery in `execute`.
+        Command::Hook { .. } => Ok(0),
         Command::Route {
             query,
             limit,

@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `hook <agent>`: one prompt hook for Claude Code, Codex, Gemini, Copilot
+  and OpenCode that reuses the deterministic router (router plus at most one
+  domain), fails open on any error and logs activations (prompt hash only) to
+  `.rust-super-skills/activation.jsonl`.
 - MCP skill serving: `list_skills`, `get_skill` and `route_and_load` tools
   plus `skill://<name>/SKILL.md` resources over stdio, with a strict catalog
   allowlist and token-budget truncation.

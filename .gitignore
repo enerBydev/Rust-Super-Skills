@@ -8,6 +8,9 @@
 # Observability runtime data (metrics are ephemeral; the lock is committed)
 .ruststack/metrics.jsonl
 
+# Prompt-hook activation log (local telemetry: prompt hash, never the prompt)
+.rust-super-skills/activation.jsonl
+
 # Generated symbol index (rebuild with `ruststack symbols build`)
 .ruststack/symbols.json
 

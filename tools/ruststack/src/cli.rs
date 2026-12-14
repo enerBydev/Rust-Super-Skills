@@ -218,6 +218,18 @@ pub enum Command {
         action: SymbolsAction,
     },
 
+    /// Prompt hook for agent CLIs: read the host payload as JSON on stdin
+    /// and print the routing attachment for that host on stdout.
+    ///
+    /// Fail-open: invalid input, an unknown agent, a non-Rust prompt, a
+    /// missing pack or a timeout exit 0 with no output. Never uses the
+    /// network or a shell; the only write is the activation log under
+    /// .rust-super-skills/activation.jsonl.
+    Hook {
+        /// Agent CLI: claude, codex, gemini, copilot or opencode.
+        agent: String,
+    },
+
     /// Rank domain skills for a query using trigger metadata.
     ///
     /// Without --skill this ranks the pack's domain skills (the skills/ tree,
@@ -300,6 +312,7 @@ impl Command {
             Command::Ask { .. } => "ask",
             Command::Mcp => "mcp",
             Command::Symbols { .. } => "symbols",
+            Command::Hook { .. } => "hook",
             Command::Route { .. } => "route",
             Command::Scan { .. } => "scan",
             Command::Metrics => "metrics",

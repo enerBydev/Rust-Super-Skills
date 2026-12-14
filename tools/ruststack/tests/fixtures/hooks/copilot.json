@@ -1,0 +1,6 @@
+{
+  "sessionId": "sess-copilot-01",
+  "timestamp": 1797156000000,
+  "cwd": "/home/dev/rust-super-skills",
+  "prompt": "fix a borrow checker error in rust"
+}
