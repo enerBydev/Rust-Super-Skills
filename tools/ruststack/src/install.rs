@@ -580,6 +580,26 @@ fn create_symlink(_target: &Path, _path: &Path) -> Result<()> {
     bail!("install --link needs Unix symlinks (Windows requires developer mode)")
 }
 
+/// Refuse two origins writing the same lexically normalized destination.
+fn guard_destination(
+    origins: &mut BTreeMap<String, String>,
+    destination: &Path,
+    origin: &str,
+) -> Result<()> {
+    let key = crate::capabilities::normalize_destination(&destination.to_string_lossy());
+    match origins.get(&key) {
+        Some(previous) if previous.as_str() != origin => bail!(
+            "install conflict: `{}` would be written by both `{previous}` and `{origin}`",
+            destination.display()
+        ),
+        Some(_) => Ok(()),
+        None => {
+            origins.insert(key, origin.to_string());
+            Ok(())
+        }
+    }
+}
+
 /// Reject a matrix path that could escape the destination root, even when
 /// the matrix was not validated first.
 fn matrix_path(target: Target, role: &str, value: &str) -> Result<()> {
@@ -674,6 +694,19 @@ fn plan(
         );
     }
 
+    // Two origins must not write the same lexically normalized destination:
+    // `sub//AGENTS.md` and `sub/AGENTS.md` are the same file on disk. The
+    // same origin (a template shared by several targets) is de-duplicated.
+    let mut origins: BTreeMap<String, String> = actions
+        .keys()
+        .map(|path| {
+            (
+                crate::capabilities::normalize_destination(&path.to_string_lossy()),
+                path.display().to_string(),
+            )
+        })
+        .collect();
+
     for target in &options.targets {
         let capability = capabilities
             .get(*target)
@@ -683,8 +716,10 @@ fn plan(
                 if let Some(skills_root) = capability.skills.project() {
                     matrix_path(*target, "skills directory", skills_root)?;
                     for (name, bytes, source) in &skills {
+                        let destination = PathBuf::from(skills_root).join(name).join("SKILL.md");
+                        guard_destination(&mut origins, &destination, &format!("skills/{name}"))?;
                         actions.insert(
-                            PathBuf::from(skills_root).join(name).join("SKILL.md"),
+                            destination,
                             Planned {
                                 bytes: bytes.clone(),
                                 source: Some(source.clone()),
@@ -698,13 +733,15 @@ fn plan(
                     };
                     matrix_path(*target, "adapter template", &adapter.template)?;
                     matrix_path(*target, "adapter destination", destination)?;
+                    let destination = PathBuf::from(destination);
+                    guard_destination(&mut origins, &destination, &adapter.template)?;
                     let source = project.path(&adapter.template);
                     let bytes = fs::read(&source)
                         .with_context(|| format!("reading {}", source.display()))?;
                     let source = fs::canonicalize(&source)
                         .with_context(|| format!("resolving {}", source.display()))?;
                     actions.insert(
-                        PathBuf::from(destination),
+                        destination,
                         Planned {
                             bytes,
                             source: Some(source),
@@ -716,8 +753,10 @@ fn plan(
                 if let Some(skills_root) = capability.skills.global() {
                     matrix_path(*target, "skills directory", skills_root)?;
                     for (name, bytes, source) in &skills {
+                        let destination = PathBuf::from(skills_root).join(name).join("SKILL.md");
+                        guard_destination(&mut origins, &destination, &format!("skills/{name}"))?;
                         actions.insert(
-                            PathBuf::from(skills_root).join(name).join("SKILL.md"),
+                            destination,
                             Planned {
                                 bytes: bytes.clone(),
                                 source: Some(source.clone()),
@@ -731,11 +770,13 @@ fn plan(
                     };
                     matrix_path(*target, "adapter template", &adapter.template)?;
                     matrix_path(*target, "adapter destination", destination)?;
+                    let destination = PathBuf::from(destination);
+                    guard_destination(&mut origins, &destination, &adapter.template)?;
                     let source = project.path(&adapter.template);
                     let bytes = fs::read(&source)
                         .with_context(|| format!("reading {}", source.display()))?;
                     actions.insert(
-                        PathBuf::from(destination),
+                        destination,
                         Planned {
                             bytes: globalize(&bytes, root, capability),
                             source: None,
@@ -1952,6 +1993,29 @@ mod tests {
         )
         .unwrap();
         assert!(check.ok(), "{:?}", check.conflicts);
+    }
+
+    #[test]
+    fn install_refuses_conflicting_normalized_destinations() {
+        let fixture = project_with_sources(Vec::new());
+        let path = fixture.project.path(CAPABILITIES_PATH);
+        // "./AGENTS.md" is the same file as OpenCode's "AGENTS.md" but comes
+        // from a different template: install must refuse it on its own.
+        let text = fs::read_to_string(&path)
+            .unwrap()
+            .replace(r#"project = "CLAUDE.md""#, r#"project = "./AGENTS.md""#);
+        fs::write(&path, text).unwrap();
+
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(Target::all().to_vec(), false, true);
+        opts.dest = dest.path().to_path_buf();
+        let err = install(&fixture.project, &opts).unwrap_err().to_string();
+        assert!(err.contains("install conflict"), "{err}");
+        assert_eq!(
+            fs::read_dir(dest.path()).unwrap().count(),
+            0,
+            "a rejected install must not write anything"
+        );
     }
 
     #[test]

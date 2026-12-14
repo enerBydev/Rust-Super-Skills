@@ -12,6 +12,12 @@
 # Only capabilities verified against this pack's adapters and documentation are
 # declared. Anything not verified is marked `status = "unverified"` and must
 # not carry a path: guessing an agent layout is worse than skipping it.
+#
+# Paths are `/`-separated on every platform and are relative to their root
+# unless they start with `~` or `/`. A backslash is rejected: install would
+# create a literal file name instead of a directory. Validation resolves global
+# roots from these declarations (not from the process environment), so
+# `ruststack validate` and `ruststack capabilities --check` agree.
 
 schema_version = 1
 

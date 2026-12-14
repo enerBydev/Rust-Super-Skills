@@ -88,6 +88,30 @@ impl Capabilities {
         // Global destinations only collide within the same resolved root:
         // ~/.gemini/AGENTS.md and ~/.codex/AGENTS.md are different files.
         let mut global_destinations: BTreeMap<(PathBuf, String), (&str, &str)> = BTreeMap::new();
+        // Adapters must not write inside a skills directory: the portable tree
+        // is installed first and a later adapter would silently replace it.
+        let project_skills: Vec<String> = self
+            .targets
+            .iter()
+            .filter_map(|capability| capability.skills.project())
+            .map(normalize_destination)
+            .chain(std::iter::once(normalize_destination(
+                ".rust-super-skills/skills",
+            )))
+            .collect();
+        let mut global_skills: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+        for capability in &self.targets {
+            if let Some(skills) = capability.skills.global()
+                && let Some(root) = capability
+                    .global_root
+                    .resolve(&env.home, |name| env.var(name))
+            {
+                global_skills
+                    .entry(root)
+                    .or_default()
+                    .push(normalize_destination(skills));
+            }
+        }
         for capability in &self.targets {
             if !seen.insert(capability.name.as_str()) {
                 errors.push(format!(
@@ -109,6 +133,12 @@ impl Capabilities {
                 .resolve(&env.home, |name| env.var(name));
             for adapter in &capability.adapters {
                 if let Some(destination) = adapter.project.as_deref() {
+                    if let Some(root) = inside_skills_dir(destination, &project_skills) {
+                        errors.push(format!(
+                            "capabilities: {}: adapter `{}` writes inside the skills directory `{root}`",
+                            capability.name, adapter.template
+                        ));
+                    }
                     record_destination(
                         &mut project_destinations,
                         capability,
@@ -122,6 +152,16 @@ impl Capabilities {
                 if let Some(destination) = adapter.global.as_deref()
                     && let Some(root) = &global_root
                 {
+                    if let Some(skills) = global_skills.get(root)
+                        && let Some(dir) = inside_skills_dir(destination, skills)
+                    {
+                        errors.push(format!(
+                            "capabilities: {}: adapter `{}` writes inside the skills directory `{dir}` under `{}`",
+                            capability.name,
+                            adapter.template,
+                            root.display()
+                        ));
+                    }
                     let key = (root.clone(), normalize_destination(destination));
                     record_destination(
                         &mut global_destinations,
@@ -668,15 +708,21 @@ fn has_parent_component(value: &str) -> bool {
     value.split(['/', '\\']).any(is_parent_component)
 }
 
-/// A relative path that stays inside its root on Unix and Windows: no drive
-/// prefix, no rooted backslash/UNC path and no `..` component.
+/// Matrix paths are `/`-separated on every platform; a backslash is a
+/// literal character that install would create in a file name, so it is
+/// rejected instead of being silently treated as a separator.
 pub(crate) fn safe_relative(value: &str) -> bool {
-    if value.trim().is_empty() || Path::new(value).is_absolute() {
+    if value.trim().is_empty() || value.contains('\\') {
+        return false;
+    }
+    // A leading `/` is rooted even on Windows, where `Path::is_absolute`
+    // is false without a drive prefix.
+    if value.starts_with('/') || Path::new(value).is_absolute() {
         return false;
     }
     let bytes = value.as_bytes();
     let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
-    if drive || value.starts_with('\\') {
+    if drive {
         return false;
     }
     !has_parent_component(value)
@@ -693,17 +739,27 @@ fn safe_root(value: &str) -> bool {
         // "~/\evil", "~/C:\evil"), so the remainder must be relative.
         return safe_relative(rest);
     }
-    if value.starts_with('~') {
+    if value.starts_with('~') || value.contains('\\') {
         return false;
     }
     Path::new(value).is_absolute() && !has_parent_component(value)
 }
 
-/// Lexical normalization for duplicate detection: both separators, no `.`
-/// or empty components. `..` is kept because validation rejects it.
-fn normalize_destination(value: &str) -> String {
+/// Skills directory that contains `destination`, if any.
+fn inside_skills_dir(destination: &str, roots: &[String]) -> Option<String> {
+    let destination = normalize_destination(destination);
+    roots.iter().find_map(|root| {
+        (!root.is_empty() && (destination == *root || destination.starts_with(&format!("{root}/"))))
+            .then(|| root.clone())
+    })
+}
+
+/// Lexical normalization for duplicate detection: no `.` or empty
+/// components. Matrix paths use `/` (backslashes are rejected), so that is
+/// the only separator normalized, matching what install writes.
+pub(crate) fn normalize_destination(value: &str) -> String {
     value
-        .split(['/', '\\'])
+        .split('/')
         .filter(|part| !part.is_empty() && *part != ".")
         .collect::<Vec<_>>()
         .join("/")
@@ -716,7 +772,7 @@ fn check_relative(label: &str, value: &str, errors: &mut Vec<String>) {
     }
     if !safe_relative(value) {
         errors.push(format!(
-            "capabilities: {label} must be a relative path without `..` or a Windows drive/root (got `{value}`)"
+            "capabilities: {label} must be a relative `/`-separated path without `..`, backslashes or a Windows drive/root (got `{value}`)"
         ));
     }
 }
@@ -973,8 +1029,7 @@ doc_url = "https://example.com"
             assert!(
                 errors
                     .iter()
-                    .any(|error| error.contains("adapter template")
-                        && error.contains("relative path")),
+                    .any(|error| error.contains("adapter template") && error.contains("relative")),
                 "{template}: {errors:?}"
             );
         }
@@ -1164,7 +1219,7 @@ doc_url = "https://example.com"
                 }
                 let errors = capabilities.validate(&fixture.project);
                 assert!(
-                    errors.iter().any(|error| error.contains("relative path")),
+                    errors.iter().any(|error| error.contains("relative")),
                     "{field}={value}: {errors:?}"
                 );
             }
@@ -1231,5 +1286,121 @@ doc_url = "https://example.com"
             let err = write_doc(&fixture.project, true).unwrap_err().to_string();
             assert!(err.contains(expected), "{expected}: {err}");
         }
+    }
+
+    #[test]
+    fn rejects_rooted_paths_on_every_platform() {
+        // Windows does not consider "/foo" absolute, so the check must not
+        // depend on Path::is_absolute.
+        for value in ["/foo", r"\foo", r"C:/foo", "sub/.. /file"] {
+            assert!(!safe_relative(value), "{value} must be rejected");
+        }
+        assert!(!safe_root("~//tmp"));
+        assert!(!safe_root(r"~/\evil"));
+        assert!(!safe_root(r"~/C:\evil"));
+    }
+
+    #[test]
+    fn rejects_backslashes_in_matrix_paths() {
+        let fixture = project_with_sources(Vec::new());
+        for value in [r"sub\AGENTS.md", r"sub\\dir\AGENTS.md"] {
+            let mut capabilities = pack_matrix();
+            capabilities.targets[0].adapters[0].project = Some(value.to_string());
+            let errors = capabilities.validate(&fixture.project);
+            assert!(
+                errors.iter().any(|error| error.contains("backslashes")),
+                "{value}: {errors:?}"
+            );
+        }
+
+        // Global roots follow the same rule.
+        let mut capabilities = pack_matrix();
+        capabilities.targets[0].global_root.default = Some(r"~/sub\dir".to_string());
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors.iter().any(|error| error.contains("global_root")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_adapters_inside_skills_directories() {
+        let fixture = project_with_sources(Vec::new());
+
+        // Project layout: the adapter would overwrite a portable skill.
+        let mut capabilities = pack_matrix();
+        let opencode = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "opencode")
+            .unwrap();
+        opencode.adapters.push(AdapterTemplate {
+            template: "adapters/AGENTS.md".to_string(),
+            project: Some(".opencode/skills/rust-core/extra.md".to_string()),
+            global: None,
+        });
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("inside the skills directory")),
+            "{errors:?}"
+        );
+
+        // Global layout: same rule under the CLI root.
+        let mut capabilities = pack_matrix();
+        let claude = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "claude")
+            .unwrap();
+        claude.adapters.push(AdapterTemplate {
+            template: "adapters/CLAUDE.md".to_string(),
+            project: None,
+            global: Some("skills/extra.md".to_string()),
+        });
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("inside the skills directory")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn env_overrides_are_explicit_in_validate_with_roots() {
+        let fixture = project_with_sources(Vec::new());
+
+        // Give Gemini a global AGENTS.md, the same destination as Codex.
+        let mut capabilities = pack_matrix();
+        let gemini = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "gemini")
+            .unwrap();
+        gemini.instructions.global = Some("AGENTS.md".to_string());
+        gemini.adapters[0].global = Some("AGENTS.md".to_string());
+
+        // Deterministic validation uses the declared roots: no conflict, and
+        // capabilities --check uses the same semantics.
+        assert!(capabilities.validate(&fixture.project).is_empty());
+
+        // CODEX_HOME aliasing Gemini's root is only visible to callers that
+        // opt into the process environment.
+        let env = GlobalEnv {
+            home: PathBuf::from("/home/demo"),
+            vars: BTreeMap::from([(
+                "CODEX_HOME".to_string(),
+                PathBuf::from("/home/demo/.gemini"),
+            )]),
+        };
+        let errors = capabilities.validate_with_roots(&fixture.project, &env);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("duplicate global destination")),
+            "{errors:?}"
+        );
     }
 }
