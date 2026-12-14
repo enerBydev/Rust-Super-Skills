@@ -148,18 +148,30 @@ event exists, but command-hook output is dropped by the host, so installing
 it would be a no-op. Nothing is guessed: an unverified CLI keeps its files
 untouched.
 
-The command uses `ruststack` from `PATH`, or the absolute path of the binary
-installed by `--with-cli` (`.rust-super-skills/bin/ruststack`), so the hook
-keeps working from any working directory. Arguments are an argv list quoted
-per platform, never concatenated raw.
+The hook needs an executable `ruststack`: `install --hooks` fails with a
+clear error unless `--with-cli` ships the binary
+(`.rust-super-skills/bin/ruststack`) or `ruststack` is already on `PATH`.
+Arguments are an argv list quoted per platform (POSIX single quotes,
+CommandLineToArgvW rules on Windows), never concatenated raw. On Windows
+`cmd` still expands `%VAR%` inside quotes; avoid `%` in the install path.
+
+The command also passes `--skills-root <absolute>/.rust-super-skills/skills`,
+so the hook routes over the installed skills tree instead of requiring a full
+pack checkout (`SKILL.md` plus `sources/sources.toml`). It works from any
+working directory and without the references snapshot: references stay
+optional, and the router only mentions them conditionally.
 
 Merging never overwrites the file: every user key, unrelated event and
 pre-existing hook group is preserved, and a previous entry of ours is replaced
 instead of duplicated (identified by `ruststack hook <agent>`, whatever binary
-path it used). The JSON is re-serialized when it changes, so formatting is
-normalized but no key is lost. `--check` reports `[missing]` until the entry
-exists and is a no-op afterwards; the manifest records `"hooks": true`, so
-checking without `--hooks` produces a hint instead of a silent pass.
+path it used). The JSON is re-serialized only when it changes, so formatting is
+normalized but no key is lost, and large integers keep their exact value.
+`--check` reports `[missing]` until the entry exists and is a no-op
+afterwards. The manifest records `"hooks": true` only when a selected target
+actually wired a hook, so checking without `--hooks` produces a hint instead
+of a silent pass. To remove a hook, delete the group whose command is
+`ruststack hook <agent>` from `hooks.<event>` (leave the rest of the file);
+the next `--check` then reports it as missing.
 
 ```bash
 ruststack install --target claude,gemini --dest /tmp/agents --hooks

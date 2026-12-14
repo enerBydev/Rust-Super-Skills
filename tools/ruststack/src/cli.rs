@@ -241,6 +241,10 @@ pub enum Command {
     Hook {
         /// Agent CLI: claude, codex, gemini, copilot or opencode.
         agent: String,
+        /// Route over this installed skills tree
+        /// (`.rust-super-skills/skills`) instead of discovering a full pack.
+        #[arg(long)]
+        skills_root: Option<PathBuf>,
     },
 
     /// Rank domain skills for a query using trigger metadata.

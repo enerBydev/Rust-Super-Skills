@@ -1709,6 +1709,7 @@ fn install_hooks_merges_settings_and_check_is_idempotent() {
             "--dest",
             dest_arg,
             "--hooks",
+            "--with-cli",
         ],
     );
     assert!(
@@ -1726,10 +1727,14 @@ fn install_hooks_merges_settings_and_check_is_idempotent() {
         settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
         "echo pre"
     );
-    assert_eq!(
-        settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"],
-        "ruststack hook claude"
+    let command = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        command.contains("ruststack hook claude --skills-root "),
+        "{command}"
     );
+    assert!(command.ends_with(".rust-super-skills/skills"), "{command}");
 
     let gemini: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(dest.path().join(".gemini/settings.json")).unwrap(),
@@ -1740,9 +1745,12 @@ fn install_hooks_merges_settings_and_check_is_idempotent() {
         gemini["hooks"]["BeforeAgent"][0]["hooks"][0]["name"],
         "rust-super-skills"
     );
-    assert_eq!(
-        gemini["hooks"]["BeforeAgent"][0]["hooks"][0]["command"],
-        "ruststack hook gemini"
+    let command = gemini["hooks"]["BeforeAgent"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        command.contains("ruststack hook gemini --skills-root "),
+        "{command}"
     );
 
     let check = run(
@@ -1754,6 +1762,7 @@ fn install_hooks_merges_settings_and_check_is_idempotent() {
             "--dest",
             dest_arg,
             "--hooks",
+            "--with-cli",
             "--check",
         ],
     );
@@ -1813,49 +1822,17 @@ fn install_hooks_skips_clis_without_a_verified_mechanism() {
     assert!(!dest.path().join(".github/hooks").exists());
 }
 
+/// Run a hook command the way the host does (shell, payload on stdin) and
+/// return the parsed host output.
 #[cfg(unix)]
-#[test]
-fn install_hooks_end_to_end_injects_context() {
+fn run_shell_hook(command: &str, payload: &str, cwd: &Path) -> serde_json::Value {
     use std::io::Write;
     use std::process::Stdio;
 
-    let root = workspace_root();
-    let pack = hook_pack();
-    let output = run(
-        &root,
-        &[
-            "install",
-            "--target",
-            "claude",
-            "--dest",
-            pack.path().to_str().unwrap(),
-            "--hooks",
-            "--with-cli",
-        ],
-    );
-    assert!(
-        output.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-
-    // Execute the exact command written into the settings file, the way the
-    // host does (through a shell, payload on stdin).
-    let settings: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(pack.path().join(".claude/settings.json")).unwrap(),
-    )
-    .unwrap();
-    let command = settings["hooks"]["UserPromptSubmit"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()["hooks"][0]["command"]
-        .as_str()
-        .unwrap();
     let mut child = Command::new("sh")
         .arg("-c")
         .arg(command)
-        .current_dir(pack.path())
+        .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1865,7 +1842,7 @@ fn install_hooks_end_to_end_injects_context() {
         .stdin
         .as_mut()
         .unwrap()
-        .write_all(hook_fixture("claude").as_bytes())
+        .write_all(payload.as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(
@@ -1873,10 +1850,116 @@ fn install_hooks_end_to_end_injects_context() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+        panic!(
+            "invalid hook output ({err}): {}",
+            String::from_utf8_lossy(&output.stdout)
+        )
+    })
+}
+
+/// The last command installed for an event.
+#[cfg(unix)]
+fn hook_command<'a>(settings: &'a serde_json::Value, event: &str) -> &'a str {
+    settings["hooks"][event].as_array().unwrap().last().unwrap()["hooks"][0]["command"]
+        .as_str()
+        .unwrap()
+}
+
+/// The documented use case: an ordinary project with only the installed
+/// skills tree (no SKILL.md, sources or references) must still inject the
+/// router and the domain.
+#[cfg(unix)]
+#[test]
+fn installed_hook_injects_with_only_the_skills_tree() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    let output = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "claude",
+            "--dest",
+            dest.path().to_str().unwrap(),
+            "--hooks",
+            "--with-cli",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // No pack, no references: only the installed tree.
+    assert!(!dest.path().join("SKILL.md").exists());
+    assert!(!dest.path().join("sources").exists());
+    assert!(!dest.path().join("references").exists());
+
+    // Mark the installed router and domain so the assertion proves exactly
+    // which documents the hook injected.
+    let skills = dest.path().join(".rust-super-skills/skills");
+    std::fs::write(skills.join("rust-super-skills/SKILL.md"), HOOK_ROUTER).unwrap();
+    std::fs::write(skills.join("rust-core/SKILL.md"), HOOK_DOMAIN).unwrap();
+
+    let settings: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dest.path().join(".claude/settings.json")).unwrap(),
+    )
+    .unwrap();
+    // Run from an unrelated directory: --skills-root is absolute.
+    let cwd = tempfile::tempdir().unwrap();
+    let value = run_shell_hook(
+        hook_command(&settings, "UserPromptSubmit"),
+        &hook_fixture("claude"),
+        cwd.path(),
+    );
     let context = value["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
     assert!(context.contains("HOOK-ROUTER-CANARY"), "{context}");
     assert!(context.contains("HOOK-DOMAIN-CANARY"), "{context}");
+}
+
+#[cfg(unix)]
+#[test]
+fn global_installed_hook_injects_with_only_the_skills_tree() {
+    let root = workspace_root();
+    let home = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ruststack"))
+        .args([
+            "install",
+            "--target",
+            "claude",
+            "--global",
+            "--hooks",
+            "--with-cli",
+        ])
+        .env_remove("RUSTSTACK_LOCK_DIGEST")
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let settings: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(home.path().join(".claude/settings.json")).unwrap(),
+    )
+    .unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let value = run_shell_hook(
+        hook_command(&settings, "UserPromptSubmit"),
+        &hook_fixture("claude"),
+        cwd.path(),
+    );
+    let context = value["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(context.contains("# Rust Super Skills"), "{context}");
+    assert!(context.contains("# Rust Core"), "{context}");
 }

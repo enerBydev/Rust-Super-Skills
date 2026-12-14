@@ -18,7 +18,11 @@ All notable changes to this project are documented here. The format follows
   User keys and existing hook groups are preserved, a stale entry is replaced
   instead of duplicated, `--check` is idempotent and the capability matrix
   declares every verified hook (config, event, agent, doc URL). CLIs without a
-  verified mechanism are reported as skipped.
+  verified mechanism are reported as skipped. The installed command routes
+  with `--skills-root` over the portable skills tree, so it injects context
+  without a pack checkout or the references snapshot, and `--hooks` refuses to
+  write a hook when neither `--with-cli` nor a `ruststack` on PATH could run
+  it.
 - MCP skill serving: `list_skills`, `get_skill` and `route_and_load` tools
   plus `skill://<name>/SKILL.md` resources over stdio, with a strict catalog
   allowlist and token-budget truncation.

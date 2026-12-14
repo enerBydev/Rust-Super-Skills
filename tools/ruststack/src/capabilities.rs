@@ -251,6 +251,32 @@ impl Capabilities {
                 }
             }
         }
+        // Hook configs are merged into existing files, so they must not share
+        // a destination with an adapter of another target or with each other.
+        let mut hook_configs: BTreeMap<String, &str> = BTreeMap::new();
+        for capability in &self.targets {
+            if !capability.hook.is_command() {
+                continue;
+            }
+            let Some(config) = capability.hook.config.as_deref() else {
+                continue;
+            };
+            let key = normalize_destination(config);
+            if let Some((origin, owner)) = project_destinations.get(&key)
+                && *owner != capability.name.as_str()
+            {
+                errors.push(format!(
+                    "capabilities: {}: hook config `{config}` collides with `{origin}` from `{owner}`",
+                    capability.name
+                ));
+            }
+            if let Some(previous) = hook_configs.insert(key, capability.name.as_str()) {
+                errors.push(format!(
+                    "capabilities: {}: hook config `{config}` is also used by `{previous}`",
+                    capability.name
+                ));
+            }
+        }
         for target in Target::all() {
             if !seen.contains(target.label()) {
                 errors.push(format!("capabilities: missing target `{}`", target.label()));
@@ -847,6 +873,24 @@ impl HookSpec {
                         if self.event.as_deref().is_none_or(str::is_empty) {
                             errors.push(format!(
                                 "capabilities: {label}: command hook needs an event"
+                            ));
+                        }
+                        if self
+                            .matcher
+                            .as_deref()
+                            .is_some_and(|matcher| matcher.trim().is_empty())
+                        {
+                            errors.push(format!(
+                                "capabilities: {label}: hook.matcher must not be empty"
+                            ));
+                        }
+                        if self
+                            .name
+                            .as_deref()
+                            .is_some_and(|name| name.trim().is_empty())
+                        {
+                            errors.push(format!(
+                                "capabilities: {label}: hook.name must not be empty"
                             ));
                         }
                         match self.agent.as_deref() {
@@ -1990,5 +2034,57 @@ doc_url = "https://example.com"
         );
         assert!(rendered.contains("https://docs.anthropic.com/en/docs/claude-code/hooks"));
         assert!(rendered.contains("plugin at `.opencode/plugins/rust-super-skills/index.js`"));
+    }
+
+    #[test]
+    fn hook_entries_reject_empty_matchers_and_cross_target_collisions() {
+        let fixture = project_with_sources(Vec::new());
+
+        let mut capabilities = pack_matrix();
+        let gemini = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "gemini")
+            .unwrap();
+        gemini.hook.matcher = Some(String::new());
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("hook.matcher must not be empty")),
+            "{errors:?}"
+        );
+
+        // Two command hooks cannot share one settings file.
+        let mut capabilities = pack_matrix();
+        let gemini = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "gemini")
+            .unwrap();
+        gemini.hook.config = Some(".claude/settings.json".to_string());
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("also used by `claude`")),
+            "{errors:?}"
+        );
+
+        // Nor can a hook config be an adapter destination of another target.
+        let mut capabilities = pack_matrix();
+        let gemini = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "gemini")
+            .unwrap();
+        gemini.hook.config = Some("AGENTS.md".to_string());
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("collides with") && error.contains("AGENTS.md")),
+            "{errors:?}"
+        );
     }
 }

@@ -450,6 +450,7 @@ fn install_at(
                     target.label()
                 );
             }
+            ensure_hook_binary(options, std::env::var_os("PATH").as_deref())?;
             preflight_hook(dest, path, &capability.hook, options)?;
         }
     }
@@ -798,7 +799,16 @@ fn plan(
     if options.with_cli {
         manifest["cli"] = serde_json::Value::Bool(true);
     }
-    if options.hooks {
+    // Only claim hooks when at least one selected target actually wires one:
+    // `--hooks --target codex` installs nothing hook-related.
+    let hook_wired = options.hooks
+        && layout != Layout::SharedSkills
+        && options.targets.iter().any(|target| {
+            capabilities.get(*target).is_some_and(|capability| {
+                capability.hook.is_command() && hook_config(&capability.hook, layout).is_some()
+            })
+        });
+    if hook_wired {
         manifest["hooks"] = serde_json::Value::Bool(true);
     }
     if let Some(domains) = &reference_domains {
@@ -1269,7 +1279,9 @@ fn preflight_hook(
         spec.agent.as_deref().unwrap_or_default(),
     ));
     let mut merged = parse_hook_config(config, existing.as_deref())?;
-    merge_hook_json(&mut merged, spec, &command)?;
+    if let Err(err) = merge_hook_json(&mut merged, spec, &command) {
+        return Err(err.context(format!("merging hooks into `{config}`")));
+    }
     if existing
         .as_deref()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
@@ -1305,7 +1317,38 @@ fn hook_argv(dest: &Path, with_cli: bool, agent: &str) -> Vec<String> {
     } else {
         "ruststack".to_string()
     };
-    vec![binary, "hook".to_string(), agent.to_string()]
+    // The installed project has the portable skills tree but no pack
+    // checkout: point the hook at it so it does not need SKILL.md or
+    // sources/sources.toml at the project root.
+    let skills = dest.join(".rust-super-skills/skills");
+    let skills_root = std::path::absolute(&skills).unwrap_or(skills);
+    vec![
+        binary,
+        "hook".to_string(),
+        agent.to_string(),
+        "--skills-root".to_string(),
+        skills_root.display().to_string(),
+    ]
+}
+
+/// The installed hook must be executable: the binary shipped by `--with-cli`
+/// or one already on PATH. Refuse to write a hook that would exit 127.
+fn ensure_hook_binary(options: &InstallOptions, path: Option<&std::ffi::OsStr>) -> Result<()> {
+    if options.with_cli || ruststack_on_path(path).is_some() {
+        return Ok(());
+    }
+    bail!(
+        "install --hooks needs an executable `ruststack`: pass --with-cli to ship it, or put ruststack on PATH"
+    )
+}
+
+/// Locate `ruststack` in a PATH value. Split from the process environment so
+/// it is testable without mutating it.
+fn ruststack_on_path(path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let name = format!("ruststack{}", std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(path?)
+        .map(|dir| dir.join(&name))
+        .find(|candidate| is_executable(candidate))
 }
 
 /// Serialize an argv into the single command string hosts execute. The argv
@@ -1319,6 +1362,12 @@ fn quote_argv(argv: &[String]) -> String {
 }
 
 fn quote_arg(arg: &str) -> String {
+    quote_arg_for(arg, cfg!(windows))
+}
+
+/// Quote one argv element for the shell the host runs the command with.
+/// Pure so both platforms are testable from any host.
+fn quote_arg_for(arg: &str, windows: bool) -> String {
     let plain = !arg.is_empty()
         && arg.chars().all(|c| {
             c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | ':' | '=' | '@' | '+')
@@ -1326,11 +1375,38 @@ fn quote_arg(arg: &str) -> String {
     if plain {
         return arg.to_string();
     }
-    if cfg!(windows) {
-        format!("\"{}\"", arg.replace('"', "\\\""))
+    if windows {
+        quote_windows(arg)
     } else {
         format!("'{}'", arg.replace('\'', "'\\''"))
     }
+}
+
+/// Windows command-line quoting: wrap in double quotes and double every
+/// backslash that precedes a quote or the closing quote, following the
+/// CommandLineToArgvW rules, so `C:\Users\John Doe` survives argv parsing.
+/// (cmd still expands `%VAR%` inside quotes; that is documented, not guessed.)
+fn quote_windows(arg: &str) -> String {
+    let mut out = String::from("\"");
+    let mut backslashes = 0;
+    for character in arg.chars() {
+        match character {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            other => {
+                out.push_str(&"\\".repeat(backslashes));
+                out.push(other);
+                backslashes = 0;
+            }
+        }
+    }
+    out.push_str(&"\\".repeat(backslashes * 2));
+    out.push('"');
+    out
 }
 
 /// Parse a hook settings file into a JSON object. Missing or empty files are
@@ -1400,7 +1476,7 @@ fn merge_hook_config_at(
             report.conflicts.push(format!("{config} ({err})"));
             return Ok(());
         }
-        return Err(err);
+        return Err(err.context(format!("merging hooks into `{config}`")));
     }
     if merged == existing {
         report.unchanged.push(config.to_string());
@@ -1490,13 +1566,26 @@ fn shell_words(command: &str) -> Vec<String> {
     while let Some(character) = chars.next() {
         match quote {
             Some(open) if character == open => quote = None,
-            Some('"') if character == '\\' => {
+            // Inside double quotes a backslash is literal except before a
+            // quote or another backslash (CommandLineToArgvW rules), so a
+            // Windows path like C:\Users is not mangled.
+            Some('"') if character == '\\' => match chars.next() {
+                Some('"') => current.push('"'),
+                Some('\\') => current.push('\\'),
+                Some(next) => {
+                    current.push('\\');
+                    current.push(next);
+                }
+                None => current.push('\\'),
+            },
+            Some(_) => current.push(character),
+            None if character == '\'' || character == '"' => quote = Some(character),
+            // POSIX backslash outside quotes escapes the next character.
+            None if character == '\\' => {
                 if let Some(next) = chars.next() {
                     current.push(next);
                 }
             }
-            Some(_) => current.push(character),
-            None if character == '\'' || character == '"' => quote = Some(character),
             None if character.is_whitespace() => {
                 if !current.is_empty() {
                     words.push(std::mem::take(&mut current));
@@ -1516,11 +1605,10 @@ fn shell_words(command: &str) -> Vec<String> {
 fn is_our_hook(command: &str, agent: &str) -> bool {
     let words = shell_words(command);
     words.windows(3).any(|window| {
-        Path::new(&window[0])
-            .file_stem()
-            .is_some_and(|stem| stem == "ruststack")
-            && window[1] == "hook"
-            && window[2] == agent
+        // Host-independent: a Windows path is recognized on any platform.
+        let binary = window[0].rsplit(['/', '\\']).next().unwrap_or("");
+        let binary = binary.strip_suffix(".exe").unwrap_or(binary);
+        binary == "ruststack" && window[1] == "hook" && window[2] == agent
     })
 }
 
@@ -3434,6 +3522,7 @@ mod tests {
             let mut opts = options(vec![target], false, false);
             opts.dest = dest.path().to_path_buf();
             opts.hooks = true;
+            opts.with_cli = true;
 
             // --check reports the missing entry without rewriting the file.
             let check = install(
@@ -3532,12 +3621,18 @@ mod tests {
             "the stale entry must be replaced: {commands:?}"
         );
         let words = shell_words(&commands[0]);
-        assert_eq!(&words[1..], ["hook", "claude"]);
+        assert_eq!(&words[1..3], ["hook", "claude"]);
+        assert_eq!(words[3], "--skills-root");
         assert_eq!(
             Path::new(&words[0]),
             dest.path().join(".rust-super-skills/bin/ruststack")
         );
+        assert_eq!(
+            Path::new(&words[4]),
+            dest.path().join(".rust-super-skills/skills")
+        );
         assert!(Path::new(&words[0]).is_absolute());
+        assert!(Path::new(&words[4]).is_absolute());
     }
 
     #[test]
@@ -3590,6 +3685,7 @@ mod tests {
         let mut opts = options(vec![Target::Claude], false, false);
         opts.dest = dest.path().to_path_buf();
         opts.hooks = true;
+        opts.with_cli = true;
 
         let err = install(&fixture.project, &opts).unwrap_err().to_string();
         assert!(err.contains("invalid JSON"), "{err}");
@@ -3630,6 +3726,7 @@ mod tests {
         };
         let mut opts = options(vec![Target::Claude], false, false);
         opts.hooks = true;
+        opts.with_cli = true;
 
         let reports = install_global(&fixture.project, &opts, &env).unwrap();
         assert!(reports.iter().all(InstallReport::ok), "{reports:?}");
@@ -3648,5 +3745,144 @@ mod tests {
         )
         .unwrap();
         assert!(check.iter().all(InstallReport::ok), "{check:?}");
+    }
+
+    #[test]
+    fn hooks_require_an_executable_cli() {
+        let opts = options(vec![Target::Claude], false, false);
+        assert!(
+            ensure_hook_binary(&opts, None)
+                .unwrap_err()
+                .to_string()
+                .contains("needs an executable `ruststack`")
+        );
+
+        // A ruststack on PATH satisfies the requirement...
+        let bin = tempfile::tempdir().unwrap();
+        let fake = bin
+            .path()
+            .join(format!("ruststack{}", std::env::consts::EXE_SUFFIX));
+        fs::write(&fake, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = std::ffi::OsString::from(bin.path());
+        assert_eq!(ruststack_on_path(Some(&path)), Some(fake.clone()));
+        assert!(ensure_hook_binary(&opts, Some(&path)).is_ok());
+
+        // ...and so does --with-cli, which ships the binary.
+        assert!(
+            ensure_hook_binary(
+                &InstallOptions {
+                    with_cli: true,
+                    ..opts
+                },
+                None
+            )
+            .is_ok()
+        );
+
+        // A non-executable match is not enough.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&fake, fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(ruststack_on_path(Some(&path)), None);
+        }
+    }
+
+    #[test]
+    fn hooks_are_not_marked_in_the_manifest_when_no_target_wires_one() {
+        let fixture = project_with_sources(Vec::new());
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(vec![Target::Codex], false, false);
+        opts.dest = dest.path().to_path_buf();
+        opts.hooks = true;
+        let report = install(&fixture.project, &opts).unwrap();
+        assert!(report.ok());
+        let manifest: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(dest.path().join(".rust-super-skills/manifest.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(manifest.get("hooks").is_none(), "{manifest}");
+    }
+
+    #[test]
+    fn hooks_preserve_large_integers() {
+        let fixture = project_with_sources(Vec::new());
+        let dest = tempfile::tempdir().unwrap();
+        let config = dest.path().join(".claude/settings.json");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, r#"{"big": 123456789012345678901234567890}"#).unwrap();
+        let mut opts = options(vec![Target::Claude], false, false);
+        opts.dest = dest.path().to_path_buf();
+        opts.hooks = true;
+        opts.with_cli = true;
+        install(&fixture.project, &opts).unwrap();
+        let text = fs::read_to_string(&config).unwrap();
+        assert!(
+            text.contains("123456789012345678901234567890"),
+            "the big integer must not become a float: {text}"
+        );
+    }
+
+    #[test]
+    fn hooks_null_values_name_the_config_file() {
+        let fixture = project_with_sources(Vec::new());
+        for (content, expected) in [
+            (r#"{"hooks": null}"#, "hooks"),
+            (
+                r#"{"hooks": {"UserPromptSubmit": null}}"#,
+                "UserPromptSubmit",
+            ),
+        ] {
+            let dest = tempfile::tempdir().unwrap();
+            let config = dest.path().join(".claude/settings.json");
+            fs::create_dir_all(config.parent().unwrap()).unwrap();
+            fs::write(&config, content).unwrap();
+            let mut opts = options(vec![Target::Claude], false, false);
+            opts.dest = dest.path().to_path_buf();
+            opts.hooks = true;
+            opts.with_cli = true;
+            let err = format!("{:#}", install(&fixture.project, &opts).unwrap_err());
+            assert!(err.contains(".claude/settings.json"), "{err}");
+            assert!(err.contains(expected), "{err}");
+            assert_eq!(fs::read_to_string(&config).unwrap(), content);
+        }
+    }
+
+    #[test]
+    fn windows_quoting_round_trips_paths_with_spaces_and_backslashes() {
+        let path = r"C:\Users\John Doe\bin\ruststack.exe";
+        let quoted = quote_arg_for(path, true);
+        assert_eq!(quoted, r#""C:\Users\John Doe\bin\ruststack.exe""#);
+        let command = format!(r#"{quoted} hook claude --skills-root "C:\specs""#);
+        let words = shell_words(&command);
+        assert_eq!(words[0], path);
+        assert!(is_our_hook(&command, "claude"), "{words:?}");
+    }
+
+    #[test]
+    fn windows_quoting_doubles_backslashes_before_a_quote() {
+        // A trailing backslash must be doubled before the closing quote.
+        let quoted = quote_arg_for(r"C:\dir\", true);
+        assert_eq!(quoted, r#""C:\dir\\""#);
+        assert_eq!(shell_words(&quoted)[0], r"C:\dir\");
+
+        // An embedded quote keeps the backslashes that do not precede it.
+        let quoted = quote_arg_for(r#"C:\a"b"#, true);
+        assert_eq!(quoted, r#""C:\a\"b""#);
+        assert_eq!(shell_words(&quoted)[0], r#"C:\a"b"#);
+    }
+
+    #[test]
+    fn posix_quoting_round_trips_paths_with_spaces_and_quotes() {
+        for path in ["/tmp/a b/ruststack", "/tmp/it's/ruststack"] {
+            let quoted = quote_arg_for(path, false);
+            assert_eq!(shell_words(&quoted)[0], path, "{quoted}");
+            assert!(is_our_hook(&format!("{quoted} hook gemini"), "gemini"));
+        }
     }
 }
