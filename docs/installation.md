@@ -60,6 +60,20 @@ pack at `.rust-super-skills/bin/`.
 | `cursor` | portable tree | `.cursor/rules/rust-super-skills.mdc` |
 | `copilot` | portable tree | `.github/copilot-instructions.md` |
 
+The full per-CLI capability matrix (instructions file, native skills
+directories, global root, hook mechanism, MCP configuration, verification date
+and adapter templates) lives in `adapters/capabilities.toml` and is rendered to
+[reference/agents.md](reference/agents.md). Regenerate it with
+`ruststack capabilities`; CI runs `ruststack capabilities --check` and fails
+when the document drifts from the matrix.
+
+Matrix paths are `/`-separated on every platform (backslashes are rejected)
+and relative to their root unless they start with `~` or `/`. Validation
+resolves global roots from the declarations, not from the process environment,
+so `ruststack validate` and `ruststack capabilities --check` agree on every
+machine; `install --global` still applies `XDG_CONFIG_HOME`,
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `COPILOT_HOME` at runtime.
+
 Every install also writes the portable tree
 `.rust-super-skills/skills/<skill>/SKILL.md` and
 `.rust-super-skills/manifest.json` (pack version, selected targets, whether

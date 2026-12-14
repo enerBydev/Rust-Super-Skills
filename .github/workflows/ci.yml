@@ -93,6 +93,9 @@ jobs:
       - name: Notice is up to date
         run: cargo run -q -p ruststack -- notice --check
 
+      - name: Agent capability docs are up to date
+        run: cargo run -q -p ruststack -- capabilities --check
+
       - name: Snapshot integrity
         run: cargo run -q -p ruststack -- verify
 

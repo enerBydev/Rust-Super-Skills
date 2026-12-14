@@ -125,6 +125,14 @@ pub enum Command {
         max_bundle_bytes: Option<u64>,
     },
 
+    /// Render the capability matrix documentation (per-CLI instructions,
+    /// skills, global roots, hooks and MCP configuration).
+    Capabilities {
+        /// Fail when docs/reference/agents.md is stale instead of writing it.
+        #[arg(long)]
+        check: bool,
+    },
+
     /// Show freshness and inventory of the knowledge pack.
     Status {
         /// Exit 1 when any source is stale.
@@ -303,6 +311,7 @@ impl Command {
             Command::Index { .. } => "index",
             Command::Notice { .. } => "notice",
             Command::Install { .. } => "install",
+            Command::Capabilities { .. } => "capabilities",
             Command::Status { .. } => "status",
             Command::Doctor => "doctor",
             Command::Feedback { .. } => "feedback",

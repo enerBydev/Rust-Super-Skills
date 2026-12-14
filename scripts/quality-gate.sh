@@ -33,6 +33,9 @@ cargo run -q -p ruststack -- index --check
 echo "== notice =="
 cargo run -q -p ruststack -- notice --check
 
+echo "== capabilities =="
+cargo run -q -p ruststack -- capabilities --check
+
 echo "== eval =="
 cargo run -q -p ruststack -- eval
 

@@ -1,6 +1,7 @@
 use anyhow::Result;
 use clap::Parser;
 use ruststack::ask::{self, AskOptions};
+use ruststack::capabilities;
 use ruststack::cli::{Cli, Command, SymbolsAction};
 use ruststack::eval;
 use ruststack::feedback;
@@ -198,7 +199,10 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 max_bundle_bytes: *max_bundle_bytes,
             };
             if *global {
-                let env = install::GlobalEnv::from_env()?;
+                let matrix = capabilities::Capabilities::load(
+                    &project.path(capabilities::CAPABILITIES_PATH),
+                )?;
+                let env = install::GlobalEnv::from_env(&matrix)?;
                 let reports = install::install_global(project, &options, &env)?;
                 metrics.incr(
                     "files_written",
@@ -237,6 +241,15 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
                 }
                 Ok(if report.ok() { 0 } else { 1 })
             }
+        }
+        Command::Capabilities { check } => {
+            let report = capabilities::write_doc(project, *check)?;
+            if cli.json {
+                emit_json(&report)?;
+            } else {
+                print!("{}", capabilities::render_doc_report(&report));
+            }
+            Ok(if *check && !report.up_to_date { 1 } else { 0 })
         }
         Command::Status { fail_on_stale } => {
             let report = status::status(project)?;

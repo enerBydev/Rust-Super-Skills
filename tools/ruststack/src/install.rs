@@ -9,12 +9,14 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use walkdir::WalkDir;
 
+use crate::capabilities::{CAPABILITIES_PATH, Capabilities, Capability};
 use crate::project::Project;
 
 /// Machine-readable record of what was installed.
 const MANIFEST_PATH: &str = ".rust-super-skills/manifest.json";
 
-/// Supported agent layouts.
+/// CLI-facing target names: parsing, `all` expansion and labels. Where each
+/// CLI reads its files is declared in `adapters/capabilities.toml`, not here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     Opencode,
@@ -236,34 +238,45 @@ pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallRep
     if options.link && !cfg!(unix) {
         bail!("install --link needs Unix symlinks (Windows requires developer mode)");
     }
-    install_at(project, options, &options.dest, Layout::Project)
+    let capabilities = Capabilities::load(&project.path(CAPABILITIES_PATH))?;
+    install_at(
+        project,
+        options,
+        &options.dest,
+        Layout::Project,
+        &capabilities,
+    )
 }
 
-/// Environment roots used by `install --global`.
+/// Environment used by `install --global`: the home directory plus the
+/// overrides declared by the capability matrix.
 #[derive(Debug, Clone, Default)]
 pub struct GlobalEnv {
     pub home: PathBuf,
-    pub xdg_config: Option<PathBuf>,
-    pub claude_config: Option<PathBuf>,
-    pub codex_home: Option<PathBuf>,
-    pub copilot_home: Option<PathBuf>,
+    pub vars: BTreeMap<String, PathBuf>,
 }
 
 impl GlobalEnv {
-    pub fn from_env() -> Result<Self> {
+    pub fn from_env(capabilities: &Capabilities) -> Result<Self> {
         let home = home_dir().context("resolving the home directory (HOME or USERPROFILE)")?;
-        let var = |name: &str| {
-            std::env::var_os(name)
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-        };
-        Ok(Self {
-            home,
-            xdg_config: var("XDG_CONFIG_HOME"),
-            claude_config: var("CLAUDE_CONFIG_DIR"),
-            codex_home: var("CODEX_HOME"),
-            copilot_home: var("COPILOT_HOME"),
-        })
+        let mut vars = BTreeMap::new();
+        for capability in &capabilities.targets {
+            let Some(name) = capability.global_root.env.as_deref() else {
+                continue;
+            };
+            if vars.contains_key(name) {
+                continue;
+            }
+            if let Some(value) = std::env::var_os(name).filter(|value| !value.is_empty()) {
+                vars.insert(name.to_string(), PathBuf::from(value));
+            }
+        }
+        Ok(Self { home, vars })
+    }
+
+    /// Value of an environment override, when set.
+    pub fn var(&self, name: &str) -> Option<PathBuf> {
+        self.vars.get(name).cloned()
     }
 }
 
@@ -279,38 +292,17 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-/// Global config root of a CLI. `All` must be expanded before calling.
-pub fn global_root(target: Target, env: &GlobalEnv) -> Option<PathBuf> {
-    Some(match target {
-        Target::Opencode => env
-            .xdg_config
-            .clone()
-            .unwrap_or_else(|| env.home.join(".config"))
-            .join("opencode"),
-        Target::Claude => env
-            .claude_config
-            .clone()
-            .unwrap_or_else(|| env.home.join(".claude")),
-        Target::Codex => env
-            .codex_home
-            .clone()
-            .unwrap_or_else(|| env.home.join(".codex")),
-        Target::Gemini => env.home.join(".gemini"),
-        // Cursor's User Rules live in the app/account settings; the staff has
-        // stated that global `.mdc` files under ~/.cursor/rules are not loaded.
-        Target::Cursor => return None,
-        Target::Copilot => env
-            .copilot_home
-            .clone()
-            .unwrap_or_else(|| env.home.join(".copilot")),
-        // No verified global instructions path for these targets.
-        Target::Zed
-        | Target::Windsurf
-        | Target::Continue
-        | Target::Aider
-        | Target::Amp
-        | Target::All => return None,
-    })
+/// Global config root of a CLI, read from the capability matrix.
+/// `All` must be expanded before calling.
+pub fn global_root(
+    target: Target,
+    capabilities: &Capabilities,
+    env: &GlobalEnv,
+) -> Option<PathBuf> {
+    capabilities
+        .get(target)?
+        .global_root
+        .resolve(&env.home, |name| env.var(name))
 }
 
 /// Install every selected target into its CLI's global config directory.
@@ -326,9 +318,10 @@ pub fn install_global(
     if options.link && !cfg!(unix) {
         bail!("install --link needs Unix symlinks (Windows requires developer mode)");
     }
+    let capabilities = Capabilities::load(&project.path(CAPABILITIES_PATH))?;
     let mut reports = Vec::new();
     for target in &options.targets {
-        let Some(root) = global_root(*target, env) else {
+        let Some(root) = global_root(*target, &capabilities, env) else {
             reports.push(InstallReport {
                 dest: target.label().to_string(),
                 check: options.check,
@@ -342,7 +335,13 @@ pub fn install_global(
         };
         let mut single = options.clone();
         single.targets = vec![*target];
-        reports.push(install_at(project, &single, &root, Layout::Global)?);
+        reports.push(install_at(
+            project,
+            &single,
+            &root,
+            Layout::Global,
+            &capabilities,
+        )?);
     }
     Ok(reports)
 }
@@ -358,6 +357,7 @@ fn install_at(
     options: &InstallOptions,
     dest: &Path,
     layout: Layout,
+    capabilities: &Capabilities,
 ) -> Result<InstallReport> {
     if options.targets.is_empty() {
         bail!("no install target selected");
@@ -365,7 +365,7 @@ fn install_at(
     if !options.references_for.is_empty() && !options.with_references {
         bail!("--references-for requires --with-references");
     }
-    let plan = plan(project, options, layout, dest)?;
+    let plan = plan(project, options, layout, dest, capabilities)?;
     // Budget the self-contained bundle before touching the destination: a
     // rejected install must leave no partial writes behind.
     let bundle_bytes = if options.with_references {
@@ -580,6 +580,39 @@ fn create_symlink(_target: &Path, _path: &Path) -> Result<()> {
     bail!("install --link needs Unix symlinks (Windows requires developer mode)")
 }
 
+/// Refuse two origins writing the same lexically normalized destination.
+fn guard_destination(
+    origins: &mut BTreeMap<String, String>,
+    destination: &Path,
+    origin: &str,
+) -> Result<()> {
+    let key = crate::capabilities::normalize_destination(&destination.to_string_lossy());
+    match origins.get(&key) {
+        Some(previous) if previous.as_str() != origin => bail!(
+            "install conflict: `{}` would be written by both `{previous}` and `{origin}`",
+            destination.display()
+        ),
+        Some(_) => Ok(()),
+        None => {
+            origins.insert(key, origin.to_string());
+            Ok(())
+        }
+    }
+}
+
+/// Reject a matrix path that could escape the destination root, even when
+/// the matrix was not validated first.
+fn matrix_path(target: Target, role: &str, value: &str) -> Result<()> {
+    if crate::capabilities::safe_relative(value) {
+        Ok(())
+    } else {
+        bail!(
+            "capability matrix for `{}` declares an unsafe {role} `{value}`",
+            target.label()
+        )
+    }
+}
+
 /// Build the complete relative-path -> content plan, de-duplicating files that
 /// several targets share (e.g. `AGENTS.md` for OpenCode and Codex).
 fn plan(
@@ -587,6 +620,7 @@ fn plan(
     options: &InstallOptions,
     layout: Layout,
     root: &Path,
+    capabilities: &Capabilities,
 ) -> Result<BTreeMap<PathBuf, Planned>> {
     let mut actions: BTreeMap<PathBuf, Planned> = BTreeMap::new();
     let reference_domains = resolve_reference_domains(project, &options.references_for)?;
@@ -660,13 +694,32 @@ fn plan(
         );
     }
 
+    // Two origins must not write the same lexically normalized destination:
+    // `sub//AGENTS.md` and `sub/AGENTS.md` are the same file on disk. The
+    // same origin (a template shared by several targets) is de-duplicated.
+    let mut origins: BTreeMap<String, String> = actions
+        .keys()
+        .map(|path| {
+            (
+                crate::capabilities::normalize_destination(&path.to_string_lossy()),
+                path.display().to_string(),
+            )
+        })
+        .collect();
+
     for target in &options.targets {
+        let capability = capabilities
+            .get(*target)
+            .with_context(|| format!("no capability matrix entry for `{}`", target.label()))?;
         match layout {
             Layout::Project => {
-                if let Some(skills_root) = skills_root(*target) {
+                if let Some(skills_root) = capability.skills.project() {
+                    matrix_path(*target, "skills directory", skills_root)?;
                     for (name, bytes, source) in &skills {
+                        let destination = PathBuf::from(skills_root).join(name).join("SKILL.md");
+                        guard_destination(&mut origins, &destination, &format!("skills/{name}"))?;
                         actions.insert(
-                            PathBuf::from(skills_root).join(name).join("SKILL.md"),
+                            destination,
                             Planned {
                                 bytes: bytes.clone(),
                                 source: Some(source.clone()),
@@ -674,7 +727,15 @@ fn plan(
                         );
                     }
                 }
-                for (destination, source) in adapter_files(project, *target) {
+                for adapter in &capability.adapters {
+                    let Some(destination) = &adapter.project else {
+                        continue;
+                    };
+                    matrix_path(*target, "adapter template", &adapter.template)?;
+                    matrix_path(*target, "adapter destination", destination)?;
+                    let destination = PathBuf::from(destination);
+                    guard_destination(&mut origins, &destination, &adapter.template)?;
+                    let source = project.path(&adapter.template);
                     let bytes = fs::read(&source)
                         .with_context(|| format!("reading {}", source.display()))?;
                     let source = fs::canonicalize(&source)
@@ -689,11 +750,13 @@ fn plan(
                 }
             }
             Layout::Global => {
-                let files = global_files(project, *target);
-                if let Some(skills_root) = files.skills {
+                if let Some(skills_root) = capability.skills.global() {
+                    matrix_path(*target, "skills directory", skills_root)?;
                     for (name, bytes, source) in &skills {
+                        let destination = PathBuf::from(skills_root).join(name).join("SKILL.md");
+                        guard_destination(&mut origins, &destination, &format!("skills/{name}"))?;
                         actions.insert(
-                            skills_root.join(name).join("SKILL.md"),
+                            destination,
                             Planned {
                                 bytes: bytes.clone(),
                                 source: Some(source.clone()),
@@ -701,13 +764,21 @@ fn plan(
                         );
                     }
                 }
-                for (destination, source) in files.adapters {
+                for adapter in &capability.adapters {
+                    let Some(destination) = &adapter.global else {
+                        continue;
+                    };
+                    matrix_path(*target, "adapter template", &adapter.template)?;
+                    matrix_path(*target, "adapter destination", destination)?;
+                    let destination = PathBuf::from(destination);
+                    guard_destination(&mut origins, &destination, &adapter.template)?;
+                    let source = project.path(&adapter.template);
                     let bytes = fs::read(&source)
                         .with_context(|| format!("reading {}", source.display()))?;
                     actions.insert(
                         destination,
                         Planned {
-                            bytes: globalize(&bytes, root, *target),
+                            bytes: globalize(&bytes, root, capability),
                             source: None,
                         },
                     );
@@ -885,156 +956,19 @@ fn is_executable(_path: &Path) -> bool {
     true
 }
 
-fn skills_root(target: Target) -> Option<&'static str> {
-    match target {
-        Target::Opencode => Some(".opencode/skills"),
-        Target::Claude => Some(".claude/skills"),
-        _ => None,
-    }
-}
-
-fn adapter_files(project: &Project, target: Target) -> Vec<(PathBuf, PathBuf)> {
-    match target {
-        Target::Opencode => vec![
-            (
-                PathBuf::from("AGENTS.md"),
-                project.path("adapters/AGENTS.md"),
-            ),
-            (
-                PathBuf::from(".opencode/plugins/rust-super-skills/index.js"),
-                project.path("adapters/opencode/plugins/rust-super-skills/index.js"),
-            ),
-            (
-                PathBuf::from(".opencode/command/rust-sync.md"),
-                project.path("adapters/commands/rust-sync.md"),
-            ),
-        ],
-        Target::Codex => vec![(
-            PathBuf::from("AGENTS.md"),
-            project.path("adapters/AGENTS.md"),
-        )],
-        Target::Claude => vec![
-            (
-                PathBuf::from("CLAUDE.md"),
-                project.path("adapters/CLAUDE.md"),
-            ),
-            (
-                PathBuf::from(".claude/commands/rust-sync.md"),
-                project.path("adapters/commands/rust-sync.md"),
-            ),
-        ],
-        Target::Gemini => vec![(
-            PathBuf::from("GEMINI.md"),
-            project.path("adapters/GEMINI.md"),
-        )],
-        Target::Cursor => vec![(
-            PathBuf::from(".cursor/rules/rust-super-skills.mdc"),
-            project.path("adapters/cursor/rust-super-skills.mdc"),
-        )],
-        Target::Copilot => vec![(
-            PathBuf::from(".github/copilot-instructions.md"),
-            project.path("adapters/copilot/copilot-instructions.md"),
-        )],
-        Target::Zed => vec![(
-            PathBuf::from(".rules"),
-            project.path("adapters/zed/rules.md"),
-        )],
-        Target::Windsurf => vec![(
-            PathBuf::from(".windsurf/rules/rust-super-skills.md"),
-            project.path("adapters/windsurf/rust-super-skills.md"),
-        )],
-        Target::Continue => vec![(
-            PathBuf::from(".continue/rules/rust-super-skills.md"),
-            project.path("adapters/continue/rust-super-skills.md"),
-        )],
-        Target::Aider => vec![(
-            PathBuf::from("CONVENTIONS.md"),
-            project.path("adapters/aider/CONVENTIONS.md"),
-        )],
-        // Amp reads the same AGENTS.md as Codex/OpenCode.
-        Target::Amp => vec![(
-            PathBuf::from("AGENTS.md"),
-            project.path("adapters/AGENTS.md"),
-        )],
-        Target::All => Vec::new(),
-    }
-}
-
-/// Files a CLI loads from its global config root.
-struct GlobalFiles {
-    /// Native skills directory relative to the root, when one is documented.
-    skills: Option<PathBuf>,
-    /// (destination relative to the root, adapter source).
-    adapters: Vec<(PathBuf, PathBuf)>,
-}
-
-/// Documented global layout per CLI (see `docs/installation.md`).
-fn global_files(project: &Project, target: Target) -> GlobalFiles {
-    match target {
-        Target::Opencode => GlobalFiles {
-            skills: Some(PathBuf::from("skills")),
-            adapters: vec![(
-                PathBuf::from("AGENTS.md"),
-                project.path("adapters/AGENTS.md"),
-            )],
-        },
-        Target::Claude => GlobalFiles {
-            skills: Some(PathBuf::from("skills")),
-            adapters: vec![(
-                PathBuf::from("CLAUDE.md"),
-                project.path("adapters/CLAUDE.md"),
-            )],
-        },
-        Target::Codex => GlobalFiles {
-            skills: None,
-            adapters: vec![(
-                PathBuf::from("AGENTS.md"),
-                project.path("adapters/AGENTS.md"),
-            )],
-        },
-        Target::Gemini => GlobalFiles {
-            // Gemini custom commands are TOML, so only the context file ships.
-            skills: None,
-            adapters: vec![(
-                PathBuf::from("GEMINI.md"),
-                project.path("adapters/GEMINI.md"),
-            )],
-        },
-        Target::Cursor => GlobalFiles {
-            skills: None,
-            adapters: vec![(
-                PathBuf::from("rules/rust-super-skills.mdc"),
-                project.path("adapters/cursor/rust-super-skills.mdc"),
-            )],
-        },
-        Target::Copilot => GlobalFiles {
-            skills: None,
-            adapters: vec![(
-                PathBuf::from("copilot-instructions.md"),
-                project.path("adapters/copilot/copilot-instructions.md"),
-            )],
-        },
-        Target::All
-        | Target::Zed
-        | Target::Windsurf
-        | Target::Continue
-        | Target::Aider
-        | Target::Amp => GlobalFiles {
-            skills: None,
-            adapters: Vec::new(),
-        },
-    }
-}
-
 /// Rewrite project-relative pack paths in an adapter so a global install
 /// points at the files actually installed under the CLI's config root.
-fn globalize(bytes: &[u8], root: &Path, target: Target) -> Vec<u8> {
+fn globalize(bytes: &[u8], root: &Path, capability: &Capability) -> Vec<u8> {
     let root = root.display().to_string();
     let mut text = String::from_utf8_lossy(bytes).into_owned();
-    match target {
-        Target::Opencode => text = text.replace(".opencode/", &format!("{root}/")),
-        Target::Claude => text = text.replace(".claude/", &format!("{root}/")),
-        _ => {}
+    // The CLI namespace (".opencode", ".claude") is the first component of the
+    // native skills directory: rewriting it makes project-relative adapter
+    // paths resolve under the global root.
+    if let Some(skills) = capability.skills.project()
+        && let Some(namespace) = skills.split('/').next()
+        && !namespace.is_empty()
+    {
+        text = text.replace(&format!("{namespace}/"), &format!("{root}/"));
     }
     text = text.replace(
         ".rust-super-skills/",
@@ -1603,57 +1537,61 @@ mod tests {
 
     #[test]
     fn global_paths_match_the_documented_table() {
+        let capabilities =
+            Capabilities::parse(include_str!("../../../adapters/capabilities.toml")).unwrap();
         let home = PathBuf::from("/home/demo");
         let env = GlobalEnv {
             home: home.clone(),
             ..GlobalEnv::default()
         };
         assert_eq!(
-            global_root(Target::Opencode, &env).unwrap(),
+            global_root(Target::Opencode, &capabilities, &env).unwrap(),
             home.join(".config/opencode")
         );
         assert_eq!(
-            global_root(Target::Claude, &env).unwrap(),
+            global_root(Target::Claude, &capabilities, &env).unwrap(),
             home.join(".claude")
         );
         assert_eq!(
-            global_root(Target::Codex, &env).unwrap(),
+            global_root(Target::Codex, &capabilities, &env).unwrap(),
             home.join(".codex")
         );
         assert_eq!(
-            global_root(Target::Gemini, &env).unwrap(),
+            global_root(Target::Gemini, &capabilities, &env).unwrap(),
             home.join(".gemini")
         );
         // Cursor has no verified global instructions path.
-        assert_eq!(global_root(Target::Cursor, &env), None);
+        assert_eq!(global_root(Target::Cursor, &capabilities, &env), None);
         assert_eq!(
-            global_root(Target::Copilot, &env).unwrap(),
+            global_root(Target::Copilot, &capabilities, &env).unwrap(),
             home.join(".copilot")
         );
-        assert_eq!(global_root(Target::All, &env), None);
+        assert_eq!(global_root(Target::All, &capabilities, &env), None);
 
         // Environment overrides win over the defaults.
         let overrides = GlobalEnv {
             home: home.clone(),
-            xdg_config: Some(PathBuf::from("/xdg")),
-            claude_config: Some(PathBuf::from("/claude")),
-            codex_home: Some(PathBuf::from("/codex")),
-            copilot_home: Some(PathBuf::from("/copilot")),
+            vars: BTreeMap::from([
+                ("XDG_CONFIG_HOME".to_string(), PathBuf::from("/xdg")),
+                ("CLAUDE_CONFIG_DIR".to_string(), PathBuf::from("/claude")),
+                ("CODEX_HOME".to_string(), PathBuf::from("/codex")),
+                ("COPILOT_HOME".to_string(), PathBuf::from("/copilot")),
+            ]),
         };
         assert_eq!(
-            global_root(Target::Opencode, &overrides).unwrap(),
+            global_root(Target::Opencode, &capabilities, &overrides).unwrap(),
             PathBuf::from("/xdg/opencode")
         );
         assert_eq!(
-            global_root(Target::Claude, &overrides).unwrap(),
+            global_root(Target::Claude, &capabilities, &overrides).unwrap(),
             PathBuf::from("/claude")
         );
         assert_eq!(
-            global_root(Target::Codex, &overrides).unwrap(),
+            global_root(Target::Codex, &capabilities, &overrides).unwrap(),
             PathBuf::from("/codex")
         );
         assert_eq!(
-            global_root(Target::Copilot, &overrides).unwrap(),
+            global_root(Target::Copilot, &capabilities, &overrides).unwrap(),
             PathBuf::from("/copilot")
         );
     }
@@ -2055,5 +1993,54 @@ mod tests {
         )
         .unwrap();
         assert!(check.ok(), "{:?}", check.conflicts);
+    }
+
+    #[test]
+    fn install_refuses_conflicting_normalized_destinations() {
+        let fixture = project_with_sources(Vec::new());
+        let path = fixture.project.path(CAPABILITIES_PATH);
+        // "./AGENTS.md" is the same file as OpenCode's "AGENTS.md" but comes
+        // from a different template: install must refuse it on its own.
+        let text = fs::read_to_string(&path)
+            .unwrap()
+            .replace(r#"project = "CLAUDE.md""#, r#"project = "./AGENTS.md""#);
+        fs::write(&path, text).unwrap();
+
+        let dest = tempfile::tempdir().unwrap();
+        let mut opts = options(Target::all().to_vec(), false, true);
+        opts.dest = dest.path().to_path_buf();
+        let err = install(&fixture.project, &opts).unwrap_err().to_string();
+        assert!(err.contains("install conflict"), "{err}");
+        assert_eq!(
+            fs::read_dir(dest.path()).unwrap().count(),
+            0,
+            "a rejected install must not write anything"
+        );
+    }
+
+    #[test]
+    fn install_refuses_unsafe_matrix_paths() {
+        for (from, to, expected) in [
+            (
+                r#"template = "adapters/AGENTS.md""#,
+                r#"template = "../secret.txt""#,
+                "unsafe adapter template",
+            ),
+            (
+                r#"project = "AGENTS.md""#,
+                r#"project = "../../escape.md""#,
+                "unsafe adapter destination",
+            ),
+        ] {
+            let fixture = project_with_sources(Vec::new());
+            let path = fixture.project.path(CAPABILITIES_PATH);
+            let text = fs::read_to_string(&path).unwrap().replace(from, to);
+            fs::write(&path, text).unwrap();
+            let dest = tempfile::tempdir().unwrap();
+            let mut opts = options(vec![Target::Codex], false, true);
+            opts.dest = dest.path().to_path_buf();
+            let err = install(&fixture.project, &opts).unwrap_err().to_string();
+            assert!(err.contains(expected), "{expected}: {err}");
+        }
     }
 }

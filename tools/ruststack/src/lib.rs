@@ -10,6 +10,7 @@
 //! - [`eval`] / [`feedback`]: test and improve the pack.
 
 pub mod ask;
+pub mod capabilities;
 pub mod cli;
 pub mod config;
 pub mod eval;
