@@ -245,6 +245,7 @@ pub fn install(project: &Project, options: &InstallOptions) -> Result<InstallRep
         &options.dest,
         Layout::Project,
         &capabilities,
+        None,
     )
 }
 
@@ -320,6 +321,9 @@ pub fn install_global(
     }
     let capabilities = Capabilities::load(&project.path(CAPABILITIES_PATH))?;
     let mut reports = Vec::new();
+    // Native skills roots outside a CLI root (Codex's ~/.agents/skills) are
+    // shared: install them once with every target that reads them.
+    let mut shared: BTreeMap<PathBuf, Vec<Target>> = BTreeMap::new();
     for target in &options.targets {
         let Some(root) = global_root(*target, &capabilities, env) else {
             reports.push(InstallReport {
@@ -333,6 +337,16 @@ pub fn install_global(
             });
             continue;
         };
+        if let Some(capability) = capabilities.get(*target) {
+            for skills_root in capability.skills.resolve_global(&root, &env.home) {
+                if !skills_root.starts_with(&root) {
+                    let targets = shared.entry(skills_root).or_default();
+                    if !targets.contains(target) {
+                        targets.push(*target);
+                    }
+                }
+            }
+        }
         let mut single = options.clone();
         single.targets = vec![*target];
         reports.push(install_at(
@@ -341,6 +355,19 @@ pub fn install_global(
             &root,
             Layout::Global,
             &capabilities,
+            Some(&env.home),
+        )?);
+    }
+    for (root, targets) in shared {
+        let mut shared_options = options.clone();
+        shared_options.targets = targets;
+        reports.push(install_at(
+            project,
+            &shared_options,
+            &root,
+            Layout::SharedSkills,
+            &capabilities,
+            Some(&env.home),
         )?);
     }
     Ok(reports)
@@ -350,6 +377,8 @@ pub fn install_global(
 enum Layout {
     Project,
     Global,
+    /// A shared native skills directory outside any CLI root: only skills.
+    SharedSkills,
 }
 
 fn install_at(
@@ -358,6 +387,7 @@ fn install_at(
     dest: &Path,
     layout: Layout,
     capabilities: &Capabilities,
+    home: Option<&Path>,
 ) -> Result<InstallReport> {
     if options.targets.is_empty() {
         bail!("no install target selected");
@@ -365,10 +395,25 @@ fn install_at(
     if !options.references_for.is_empty() && !options.with_references {
         bail!("--references-for requires --with-references");
     }
-    let plan = plan(project, options, layout, dest, capabilities)?;
+    let plan = plan(project, options, layout, dest, capabilities, home)?;
+    // A merged config file and a copied file must not share a destination.
+    for target in &options.targets {
+        let capability = capabilities
+            .get(*target)
+            .with_context(|| format!("no capability matrix entry for `{}`", target.label()))?;
+        if let Some(path) = capability.merge.path() {
+            matrix_path(*target, "merge config", path)?;
+            if plan.contains_key(Path::new(path)) {
+                bail!(
+                    "install conflict: `{path}` is written by both an adapter template and the merge config of `{}`",
+                    target.label()
+                );
+            }
+        }
+    }
     // Budget the self-contained bundle before touching the destination: a
     // rejected install must leave no partial writes behind.
-    let bundle_bytes = if options.with_references {
+    let bundle_bytes = if options.with_references && layout != Layout::SharedSkills {
         Some(
             plan.iter()
                 .filter(|(relative, _)| relative.starts_with("references"))
@@ -528,6 +573,27 @@ fn install_at(
         }
         report.written.push(display);
     }
+    // Always-on config merges run last and never overwrite the file: they
+    // only add the declared key/value, preserving everything else.
+    if layout == Layout::Project {
+        let mut merged: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+        for target in &options.targets {
+            let capability = capabilities
+                .get(*target)
+                .with_context(|| format!("no capability matrix entry for `{}`", target.label()))?;
+            let (Some(config), Some(key), Some(value)) = (
+                capability.merge.path(),
+                capability.merge.key(),
+                capability.merge.value(),
+            ) else {
+                continue;
+            };
+            if !merged.insert(config) {
+                continue;
+            }
+            merge_config_at(dest, config, key, value, options.check, &mut report)?;
+        }
+    }
     Ok(report)
 }
 
@@ -613,6 +679,25 @@ fn matrix_path(target: Target, role: &str, value: &str) -> Result<()> {
     }
 }
 
+/// Skills directories may be rooted for global installs (`~/.agents/skills`),
+/// but never `..` or backslashes.
+fn matrix_skills_dir(target: Target, value: &str, global: bool) -> Result<()> {
+    let rooted = value.starts_with('~') || Path::new(value).is_absolute();
+    let safe = if global && rooted {
+        value != "~" && crate::capabilities::safe_root(value)
+    } else {
+        !value.starts_with('~') && crate::capabilities::safe_relative(value)
+    };
+    if safe {
+        Ok(())
+    } else {
+        bail!(
+            "capability matrix for `{}` declares an unsafe skills directory `{value}`",
+            target.label()
+        )
+    }
+}
+
 /// Build the complete relative-path -> content plan, de-duplicating files that
 /// several targets share (e.g. `AGENTS.md` for OpenCode and Codex).
 fn plan(
@@ -621,6 +706,7 @@ fn plan(
     layout: Layout,
     root: &Path,
     capabilities: &Capabilities,
+    home: Option<&Path>,
 ) -> Result<BTreeMap<PathBuf, Planned>> {
     let mut actions: BTreeMap<PathBuf, Planned> = BTreeMap::new();
     let reference_domains = resolve_reference_domains(project, &options.references_for)?;
@@ -636,16 +722,18 @@ fn plan(
         .collect::<Result<_>>()?;
 
     // Portable location every adapter can reference, whatever the CLI.
-    for (name, bytes, source) in &skills {
-        actions.insert(
-            PathBuf::from(".rust-super-skills/skills")
-                .join(name)
-                .join("SKILL.md"),
-            Planned {
-                bytes: bytes.clone(),
-                source: Some(source.clone()),
-            },
-        );
+    if layout != Layout::SharedSkills {
+        for (name, bytes, source) in &skills {
+            actions.insert(
+                PathBuf::from(".rust-super-skills/skills")
+                    .join(name)
+                    .join("SKILL.md"),
+                Planned {
+                    bytes: bytes.clone(),
+                    source: Some(source.clone()),
+                },
+            );
+        }
     }
 
     // Machine-readable record of what was installed (verified by --check).
@@ -673,15 +761,19 @@ fn plan(
     }
     let mut manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
     manifest_bytes.push(b'\n');
-    actions.insert(
-        PathBuf::from(MANIFEST_PATH),
-        Planned {
-            bytes: manifest_bytes,
-            source: None,
-        },
-    );
+    // A shared skills root is not a CLI root: no manifest there, so two
+    // different target selections can share it without conflicting.
+    if layout != Layout::SharedSkills {
+        actions.insert(
+            PathBuf::from(MANIFEST_PATH),
+            Planned {
+                bytes: manifest_bytes,
+                source: None,
+            },
+        );
+    }
 
-    if options.with_cli {
+    if options.with_cli && layout != Layout::SharedSkills {
         let exe = std::env::current_exe().context("locating the running ruststack binary")?;
         let bytes = fs::read(&exe).with_context(|| format!("reading {}", exe.display()))?;
         let source = fs::canonicalize(&exe).unwrap_or(exe);
@@ -713,8 +805,8 @@ fn plan(
             .with_context(|| format!("no capability matrix entry for `{}`", target.label()))?;
         match layout {
             Layout::Project => {
-                if let Some(skills_root) = capability.skills.project() {
-                    matrix_path(*target, "skills directory", skills_root)?;
+                for skills_root in capability.skills.project() {
+                    matrix_skills_dir(*target, skills_root, false)?;
                     for (name, bytes, source) in &skills {
                         let destination = PathBuf::from(skills_root).join(name).join("SKILL.md");
                         guard_destination(&mut origins, &destination, &format!("skills/{name}"))?;
@@ -749,11 +841,21 @@ fn plan(
                     );
                 }
             }
-            Layout::Global => {
-                if let Some(skills_root) = capability.skills.global() {
-                    matrix_path(*target, "skills directory", skills_root)?;
+            Layout::Global | Layout::SharedSkills => {
+                let home = home.context("global install needs a home directory")?;
+                let resolved = capability.skills.resolve_global(root, home);
+                for (entry, path) in capability.skills.global().iter().zip(&resolved) {
+                    matrix_skills_dir(*target, entry, true)?;
+                    let relative = match layout {
+                        Layout::Global => path.strip_prefix(root).ok(),
+                        Layout::SharedSkills => (path.as_path() == root).then_some(Path::new("")),
+                        Layout::Project => unreachable!(),
+                    };
+                    let Some(relative) = relative else {
+                        continue;
+                    };
                     for (name, bytes, source) in &skills {
-                        let destination = PathBuf::from(skills_root).join(name).join("SKILL.md");
+                        let destination = relative.join(name).join("SKILL.md");
                         guard_destination(&mut origins, &destination, &format!("skills/{name}"))?;
                         actions.insert(
                             destination,
@@ -763,6 +865,9 @@ fn plan(
                             },
                         );
                     }
+                }
+                if layout == Layout::SharedSkills {
+                    continue;
                 }
                 for adapter in &capability.adapters {
                     let Some(destination) = &adapter.global else {
@@ -787,7 +892,7 @@ fn plan(
         }
     }
 
-    if options.with_references {
+    if options.with_references && layout != Layout::SharedSkills {
         let references = project.references_dir();
         if references.is_dir() {
             match &reference_domains {
@@ -964,7 +1069,7 @@ fn globalize(bytes: &[u8], root: &Path, capability: &Capability) -> Vec<u8> {
     // The CLI namespace (".opencode", ".claude") is the first component of the
     // native skills directory: rewriting it makes project-relative adapter
     // paths resolve under the global root.
-    if let Some(skills) = capability.skills.project()
+    if let Some(skills) = capability.skills.project().first()
         && let Some(namespace) = skills.split('/').next()
         && !namespace.is_empty()
     {
@@ -976,6 +1081,218 @@ fn globalize(bytes: &[u8], root: &Path, capability: &Capability) -> Vec<u8> {
     );
     text = text.replace("`references/", &format!("`{root}/references/"));
     text.into_bytes()
+}
+
+/// Apply `key: value` to `dest/config`, merging instead of overwriting.
+fn merge_config_at(
+    dest: &Path,
+    config: &str,
+    key: &str,
+    value: &str,
+    check: bool,
+    report: &mut InstallReport,
+) -> Result<()> {
+    let path = dest.join(config);
+    let existing = match fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            return Err(err).with_context(|| format!("reading {}", path.display()));
+        }
+    };
+    let merged = merge_yaml_key(existing.as_deref(), key, value);
+    if existing.as_deref() == Some(merged.as_str()) {
+        report.unchanged.push(config.to_string());
+        return Ok(());
+    }
+    if check {
+        report.missing.push(config.to_string());
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&path, merged).with_context(|| format!("writing {}", path.display()))?;
+    report.written.push(config.to_string());
+    Ok(())
+}
+
+/// Merge `key: value` into a YAML config without rewriting it.
+///
+/// The file is treated as text so comments, ordering and unrelated keys are
+/// preserved. An existing scalar or flow/block list for `key` is extended
+/// (never replaced), and running it twice returns the same bytes.
+fn merge_yaml_key(existing: Option<&str>, key: &str, value: &str) -> String {
+    let Some(text) = existing else {
+        return format!("{key}: {value}\n");
+    };
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let trailing = text.ends_with('\n');
+    let mut lines: Vec<String> = text
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
+        .collect();
+    if trailing {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        return format!("{key}: {value}{newline}");
+    }
+    let Some(index) = last_top_level_key(&lines, key) else {
+        lines.push(format!("{key}: {value}"));
+        return join_yaml(lines, newline);
+    };
+    let rest = lines[index]
+        .strip_prefix(key)
+        .unwrap_or("")
+        .trim_start()
+        .strip_prefix(':')
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let (value_part, comment) = split_inline_comment(&rest);
+    let comment = comment.map(|text| format!(" {text}")).unwrap_or_default();
+
+    if value_part.is_empty() {
+        // Block list (or empty): append after the last sequence entry.
+        if block_items(&lines, index + 1).any(|item| yaml_scalar_eq(item, value)) {
+            return join_yaml(lines, newline);
+        }
+        let indent = block_item_indent(&lines, index + 1).unwrap_or_else(|| "  ".to_string());
+        let insert = last_block_item(&lines, index + 1).map_or(index + 1, |last| last + 1);
+        lines.insert(insert, format!("{indent}- {value}"));
+        return join_yaml(lines, newline);
+    }
+
+    if value_part.starts_with('[') {
+        let Some(end) = value_part.rfind(']') else {
+            // Multi-line flow list: leave the file untouched rather than guess.
+            return join_yaml(lines, newline);
+        };
+        let inner = &value_part[1..end];
+        if inner.split(',').any(|item| yaml_scalar_eq(item, value)) {
+            return join_yaml(lines, newline);
+        }
+        let separator = if inner.trim().is_empty() {
+            ""
+        } else if inner.contains(", ") {
+            ", "
+        } else {
+            ","
+        };
+        let inner = if inner.trim().is_empty() {
+            value.to_string()
+        } else {
+            format!("{}{separator}{value}", inner.trim_end())
+        };
+        lines[index] = format!("{key}: [{inner}]{comment}");
+        return join_yaml(lines, newline);
+    }
+
+    if yaml_scalar_eq(value_part, value) {
+        return join_yaml(lines, newline);
+    }
+    // Keep the existing scalar as the first list item.
+    let indent = block_item_indent(&lines, index + 1).unwrap_or_else(|| "  ".to_string());
+    let old = value_part.trim();
+    lines[index] = format!("{key}:{comment}");
+    lines.insert(index + 1, format!("{indent}- {old}"));
+    lines.insert(index + 2, format!("{indent}- {value}"));
+    join_yaml(lines, newline)
+}
+
+fn last_top_level_key(lines: &[String], key: &str) -> Option<usize> {
+    lines.iter().enumerate().rev().find_map(|(index, line)| {
+        if line.starts_with(' ') || line.starts_with('\t') || line.trim_start().starts_with('#') {
+            return None;
+        }
+        line.strip_prefix(key)?.trim_start().strip_prefix(':')?;
+        Some(index)
+    })
+}
+
+fn block_items(lines: &[String], start: usize) -> impl Iterator<Item = &str> {
+    lines[start..]
+        .iter()
+        .take_while(|line| {
+            line.trim().is_empty() || line.starts_with(' ') || line.starts_with('\t')
+        })
+        .filter_map(|line| {
+            let trimmed = line.trim_start();
+            trimmed
+                .strip_prefix("- ")
+                .or_else(|| (trimmed == "-").then_some(""))
+        })
+}
+
+fn last_block_item(lines: &[String], start: usize) -> Option<usize> {
+    let mut last = None;
+    for (offset, line) in lines[start..].iter().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if !(line.starts_with(' ') || line.starts_with('\t')) {
+            break;
+        }
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("- ") || trimmed == "-" {
+            last = Some(start + offset);
+        }
+    }
+    last
+}
+
+fn block_item_indent(lines: &[String], start: usize) -> Option<String> {
+    lines[start..]
+        .iter()
+        .take_while(|line| {
+            line.trim().is_empty() || line.starts_with(' ') || line.starts_with('\t')
+        })
+        .find_map(|line| {
+            let trimmed = line.trim_start();
+            (trimmed.starts_with("- ") || trimmed == "-")
+                .then(|| line[..line.len() - trimmed.len()].to_string())
+        })
+}
+
+fn yaml_scalar_eq(raw: &str, value: &str) -> bool {
+    let raw = raw.trim();
+    let unquoted = raw
+        .strip_prefix('"')
+        .and_then(|text| text.strip_suffix('"'))
+        .or_else(|| {
+            raw.strip_prefix('\'')
+                .and_then(|text| text.strip_suffix('\''))
+        })
+        .unwrap_or(raw);
+    unquoted.trim() == value
+}
+
+fn split_inline_comment(value: &str) -> (&str, Option<&str>) {
+    let mut quote = None;
+    for (index, character) in value.char_indices() {
+        match (quote, character) {
+            (None, '"' | '\'') => quote = Some(character),
+            (Some(open), close) if open == close => quote = None,
+            (None, '#')
+                if index == 0
+                    || value[..index]
+                        .chars()
+                        .last()
+                        .is_some_and(char::is_whitespace) =>
+            {
+                return (value[..index].trim_end(), Some(value[index..].trim_end()));
+            }
+            _ => {}
+        }
+    }
+    (value.trim_end(), None)
+}
+
+fn join_yaml(lines: Vec<String>, newline: &str) -> String {
+    let mut out = lines.join(newline);
+    out.push_str(newline);
+    out
 }
 
 fn skill_files(project: &Project) -> Result<Vec<(String, PathBuf)>> {
@@ -1132,7 +1449,15 @@ mod tests {
             ".windsurf/rules/rust-super-skills.md",
             ".continue/rules/rust-super-skills.md",
             "CONVENTIONS.md",
+            ".aider.conf.yml",
             ".rust-super-skills/skills/rust-core/SKILL.md",
+            ".agents/skills/rust-core/SKILL.md",
+            ".opencode/skills/rust-core/SKILL.md",
+            ".claude/skills/rust-core/SKILL.md",
+            ".gemini/skills/rust-core/SKILL.md",
+            ".github/skills/rust-core/SKILL.md",
+            ".cursor/skills/rust-core/SKILL.md",
+            ".devin/skills/rust-core/SKILL.md",
         ] {
             assert!(dest.path().join(file).is_file(), "missing {file}");
         }
@@ -1607,7 +1932,8 @@ mod tests {
         let mut opts = options(Target::all().to_vec(), false, false);
 
         let reports = install_global(&fixture.project, &opts, &env).unwrap();
-        assert_eq!(reports.len(), 11);
+        // Eleven CLI roots plus the shared ~/.agents/skills root.
+        assert_eq!(reports.len(), 12);
         assert!(reports.iter().all(InstallReport::ok));
         // Cursor is requested by `all` but has no verified global path.
         let cursor = reports
@@ -1621,8 +1947,19 @@ mod tests {
                 .iter()
                 .filter(|report| report.skipped.is_empty())
                 .count(),
-            5
+            6
         );
+        // Codex's user skills live outside ~/.codex: the shared root is
+        // installed once, without a manifest that would fight other targets.
+        let shared = home.path().join(".agents/skills");
+        assert!(
+            reports
+                .iter()
+                .any(|report| report.dest == shared.display().to_string())
+        );
+        assert!(!home.path().join(".agents/.rust-super-skills").exists());
+        // Codex does not read ~/.codex/skills.
+        assert!(!home.path().join(".codex/skills").exists());
 
         for file in [
             ".config/opencode/AGENTS.md",
@@ -1630,8 +1967,12 @@ mod tests {
             ".claude/CLAUDE.md",
             ".claude/skills/rust-core/SKILL.md",
             ".codex/AGENTS.md",
+            ".codex/.rust-super-skills/skills/rust-core/SKILL.md",
+            ".agents/skills/rust-core/SKILL.md",
             ".gemini/GEMINI.md",
+            ".gemini/skills/rust-core/SKILL.md",
             ".copilot/copilot-instructions.md",
+            ".copilot/skills/rust-core/SKILL.md",
             ".claude/.rust-super-skills/manifest.json",
             ".codex/.rust-super-skills/manifest.json",
         ] {
@@ -2016,6 +2357,111 @@ mod tests {
             0,
             "a rejected install must not write anything"
         );
+    }
+
+    #[test]
+    fn merge_yaml_key_is_idempotent_and_preserves_the_file() {
+        // A missing file gets the minimal config.
+        assert_eq!(
+            merge_yaml_key(None, "read", "CONVENTIONS.md"),
+            "read: CONVENTIONS.md\n"
+        );
+
+        // Other keys and comments are kept; the entry is appended.
+        let input = "# my config\nmodel: gpt\n";
+        let merged = merge_yaml_key(Some(input), "read", "CONVENTIONS.md");
+        assert_eq!(merged, "# my config\nmodel: gpt\nread: CONVENTIONS.md\n");
+        assert_eq!(
+            merge_yaml_key(Some(&merged), "read", "CONVENTIONS.md"),
+            merged,
+            "second run must be a no-op"
+        );
+
+        // A scalar is extended into a list, keeping the old value and comment.
+        let input = "read: other.md # docs\n";
+        let merged = merge_yaml_key(Some(input), "read", "CONVENTIONS.md");
+        assert_eq!(merged, "read: # docs\n  - other.md\n  - CONVENTIONS.md\n");
+        assert_eq!(
+            merge_yaml_key(Some(&merged), "read", "CONVENTIONS.md"),
+            merged
+        );
+
+        // A block list keeps its indentation and comments.
+        let input = "read:\n    # docs\n    - other.md\nmodel: x\n";
+        let merged = merge_yaml_key(Some(input), "read", "CONVENTIONS.md");
+        assert_eq!(
+            merged,
+            "read:\n    # docs\n    - other.md\n    - CONVENTIONS.md\nmodel: x\n"
+        );
+
+        // A flow list is extended in place.
+        assert_eq!(
+            merge_yaml_key(Some("read: [a.md, b.md]\n"), "read", "CONVENTIONS.md"),
+            "read: [a.md, b.md, CONVENTIONS.md]\n"
+        );
+
+        // Quoted entries already count as present.
+        for input in [
+            "read: 'CONVENTIONS.md'\n",
+            "read:\n  - \"CONVENTIONS.md\"\n",
+        ] {
+            assert_eq!(merge_yaml_key(Some(input), "read", "CONVENTIONS.md"), input);
+        }
+
+        // An empty list value becomes a block item.
+        assert_eq!(
+            merge_yaml_key(Some("read:\n"), "read", "CONVENTIONS.md"),
+            "read:\n  - CONVENTIONS.md\n"
+        );
+
+        // CRLF files keep their line endings.
+        assert_eq!(
+            merge_yaml_key(Some("model: gpt\r\n"), "read", "CONVENTIONS.md"),
+            "model: gpt\r\nread: CONVENTIONS.md\r\n"
+        );
+    }
+
+    #[test]
+    fn aider_install_merges_the_always_on_config() {
+        let fixture = project_with_sources(Vec::new());
+        let dest = tempfile::tempdir().unwrap();
+        let config = dest.path().join(".aider.conf.yml");
+        fs::write(&config, "# keep me\nmodel: gpt-5\n").unwrap();
+        let mut opts = options(vec![Target::Aider], false, false);
+        opts.dest = dest.path().to_path_buf();
+
+        // --check notices the missing entry without touching the file.
+        let check = install(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                ..opts.clone()
+            },
+        )
+        .unwrap();
+        assert!(!check.ok());
+        assert!(check.missing.contains(&".aider.conf.yml".to_string()));
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "# keep me\nmodel: gpt-5\n"
+        );
+
+        let report = install(&fixture.project, &opts).unwrap();
+        assert!(report.ok(), "{:?}", report.conflicts);
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "# keep me\nmodel: gpt-5\nread: CONVENTIONS.md\n"
+        );
+
+        let check = install(
+            &fixture.project,
+            &InstallOptions {
+                check: true,
+                ..opts
+            },
+        )
+        .unwrap();
+        assert!(check.ok(), "{:?}", check.missing);
     }
 
     #[test]

@@ -24,6 +24,16 @@ All notable changes to this project are documented here. The format follows
 - `install --references-for <skill|domain>`: copies only the selected domains
   of the knowledge snapshot and regenerates `INDEX.md`, `llms.txt` and the
   per-domain summaries for that scope.
+- `install`: native skills directories per CLI, declared in the capability
+  matrix: `.agents/skills` (shared by Codex, Gemini CLI, Copilot CLI, Zed, Amp
+  and OpenCode compatibility), `.github/skills` (Copilot), `.gemini/skills`,
+  `.cursor/skills` and `.devin/skills` (Windsurf). Shared directories are
+  written once. `--global` also writes `~/.agents/skills` (Codex),
+  `~/.gemini/skills` and `~/.copilot/skills`.
+- Aider always-on: `install --target aider` merges `read: CONVENTIONS.md` into
+  `.aider.conf.yml` in place. Existing keys, comments and an existing `read`
+  scalar or list are preserved, a second run is a no-op and `--check` verifies
+  the entry.
 - Knowledge sources for Bevy, Tauri, Embassy, Ratatui, Diesel, SeaORM and
   MoonZoon.
 - Domain skills `rust-macros`, `rust-performance`, `rust-ffi`, `rust-security`,
