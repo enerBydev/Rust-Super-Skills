@@ -292,6 +292,9 @@ isqrt() {
 #   C = 2*n*(625*n + 2401)
 # The square root is scaled adaptively (scale = 10^d) so B * scale^2 always
 # fits in int64, which keeps large n exact instead of wrapping around.
+# Limit: B itself is formed in int64, so the bound is exact only while B fits
+# (n up to roughly 245000 with a balanced k). Beyond that bash arithmetic
+# wraps; aggregate that many runs in ruststack instead.
 # Sets WILSON_LOWER (thousandths, floored) and WILSON_REMAINDER (1 when the
 # exact bound has a fractional part beyond the printed precision).
 wilson_lower_parts() {
@@ -454,8 +457,10 @@ mcnemar_stats() {
             }
             p = 2 * sum
             if (p > 1) p = 1
-            printf "%.5f %s", p, (p <= 0.05 ? "yes" : "no")
-        }')
+            # Truncate to five decimals like the exact integer path.
+            p5 = int(p * 100000 + 1e-9) / 100000
+            printf "%.5f %s", p5, (p <= 0.05 ? "yes" : "no")
+        }' 2>/dev/null)
         MCN_P=$1
         MCN_SIG=$2
     else
@@ -776,11 +781,39 @@ sentinel_has() {
     return 1
 }
 
+# Text before the answer's "## Routing" marker: agent trace only. A tool-call
+# example quoted inside the answer is not evidence.
+trace_text() {
+    local transcript=$1
+    if grep -q -F -- '## Routing' "$transcript"; then
+        sed -n '1,/## Routing/{ /## Routing/q; p; }' "$transcript"
+    else
+        cat "$transcript"
+    fi
+}
+
+# The argument payload of a tool-call event (input/arguments), so ids are only
+# credited from arguments and never from error or text fields. Handles both
+# object arguments and the JSON-encoded string form used by Codex.
+json_args_slice() {
+    local line=$1 slice
+    slice=$(printf '%s\n' "$line" |
+        sed -E -n 's/.*"(input|arguments)"[[:space:]]*:[[:space:]]*\{([^}]*)\}.*/\2/p')
+    if [ -n "$slice" ]; then
+        printf '%s' "$slice"
+        return 0
+    fi
+    printf '%s\n' "$line" |
+        sed -E -n 's/.*"(input|arguments)"[[:space:]]*:[[:space:]]*"(.*)/\2/p'
+}
+
 # Whether a structured tool-call event in the trace evidences attach/mcp for
-# one id. Only JSON tool events count: free text written by the model can
-# never satisfy this, even if it claims to have loaded a skill.
+# one id. Only JSON tool events before the answer count: free text written by
+# the model can never satisfy this, even if it claims to have loaded a skill.
+# Text-output CLIs (no JSON events) cannot evidence attach/mcp; they are
+# limited to the rule level unless a sentinel is written.
 trace_has() {
-    local transcript=$1 kind=$2 id=$3 line stripped tool tool_lc id_lc
+    local transcript=$1 kind=$2 id=$3 line stripped tool tool_lc id_lc args args_lc
     id_lc=$(printf '%s' "$id" | tr '[:upper:]' '[:lower:]')
     while IFS= read -r line; do
         stripped=${line#"${line%%[![:space:]]*}"}
@@ -806,10 +839,13 @@ trace_has() {
                 esac
                 ;;
         esac
-        if printf '%s' "$line" | grep -qE "(^|[^a-z0-9_-])$id_lc([^a-z0-9_-]|$)"; then
-            return 0
-        fi
-    done <"$transcript"
+        args=$(json_args_slice "$line")
+        [ -n "$args" ] || continue
+        args_lc=$(printf '%s' "$args" | tr '[:upper:]' '[:lower:]')
+        case "$args_lc" in
+            *"$id_lc"*) return 0 ;;
+        esac
+    done < <(trace_text "$transcript")
     return 1
 }
 
@@ -1053,10 +1089,20 @@ field() {
 }
 
 # Raw JSON-RPC id (number or string) so the response keeps its JSON type.
+# Only the root id counts: a nested arguments.id must not hijack the
+# correlation between request and response.
 rpc_id() {
-    printf '%s\n' "$1" |
+    local head id
+    head=${1%%\"params\"*}
+    id=$(printf '%s\n' "$head" |
         sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\|"[^"]*"\).*/\1/p' |
-        head -n 1
+        head -n 1)
+    if [ -z "$id" ]; then
+        id=$(printf '%s\n' "$1" |
+            sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\|"[^"]*"\).*/\1/p' |
+            head -n 1)
+    fi
+    printf '%s' "$id"
 }
 
 # Resolve the skill from explicit arguments, then from catalog ids that
@@ -1763,12 +1809,24 @@ EOF
 ## Routing
 A JSON text event is still not a tool call: rust-async, tokio.
 EOF
+    cat >"$tmp/r1.md" <<'EOF'
+## Routing
+Example only:
+{"type":"tool_use","name":"Skill","input":{"command":"rust-async"}}
+EOF
+    cat >"$tmp/r2.md" <<'EOF'
+{"type":"tool_use","name":"Skill","input":{"command":"rust-web"},"error":"skill rust-async not found"}
+## Routing
+rust-async explained.
+EOF
 
     check_score "mention only is not success" 1 "$tmp/mention.md" "$tmp/sandbox" "rust-async, tokio" ""
     check_score "mention without a rule is not success" 1 "$tmp/mention.md" "$tmp/no-rules" "rust-async, tokio" ""
     check_score "free-text skill claims are not evidence" 1 "$tmp/deceptive.md" "$tmp/sandbox" "rust-async" ""
     check_score "free-text mcp claims are not evidence" 1 "$tmp/deceptive-mcp.md" "$tmp/sandbox" "rust-async" ""
     check_score "json text event is not a tool call" 1 "$tmp/deceptive-json.md" "$tmp/sandbox" "rust-async, tokio" ""
+    check_score "tool-call inside the answer is not evidence" 1 "$tmp/r1.md" "$tmp/sandbox" "rust-async" ""
+    check_score "error text is not a tool argument" 1 "$tmp/r2.md" "$tmp/sandbox" "rust-async" ""
     check_score "skill tool attach passes" 0 "$tmp/attach.md" "$tmp/sandbox" "rust-async, tokio" "rust-web"
     check_score "mcp get_skill passes" 0 "$tmp/mcp.md" "$tmp/sandbox" "rust-async, tokio" ""
     check_score "forbidden term in the answer fails" 1 "$tmp/attach.md" "$tmp/sandbox" "rust-async" "rust-async"
@@ -1822,7 +1880,7 @@ EOF
     check_eq "mcnemar 25/42 p" "$MCN_P" "0.04980"
     check_eq "mcnemar 25/42 is significant" "$MCN_SIG" "yes"
     mcnemar_stats 30 40
-    check_eq "mcnemar 30/40 p" "$MCN_P" "0.28198"
+    check_eq "mcnemar 30/40 p" "$MCN_P" "0.28197"
     check_eq "mcnemar 30/40 is not significant" "$MCN_SIG" "no"
 
     # Repeat parsing is decimal and bounded (no octal, no int64 wrap).
@@ -1859,9 +1917,10 @@ EOF
     write_mcp_stub >"$tmp/mcp-stub.sh"
     mkdir -p "$tmp/mcp-sandbox/.rust-super-skills/skills/rust-async" \
         "$tmp/mcp-sandbox/.rust-super-skills/skills/rust-web"
-    mcp_out=$(cd "$tmp/mcp-sandbox" && printf '%s\n%s\n' \
+    mcp_out=$(cd "$tmp/mcp-sandbox" && printf '%s\n%s\n%s\n' \
         '{"jsonrpc":"2.0","id":"req-1","method":"tools/call","params":{"name":"get_skill","arguments":{"skill":"rust-async"}}}' \
-        '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_skill","arguments":{"skill":"rust-web"},"note":"rust-async"}}' |
+        '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_skill","arguments":{"skill":"rust-web"},"note":"rust-async"}}' \
+        '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_skill","arguments":{"id":"rust-async"}}}' |
         sh "$tmp/mcp-stub.sh")
     case "$mcp_out" in
         *'"id":"req-1"'*) printf 'selftest ok: mcp stub echoes a string id\n' ;;
@@ -1881,6 +1940,9 @@ EOF
         "$(sed -n '1p' "$tmp/mcp-sandbox/.probe/activations.jsonl")" "mcp get_skill rust-async"
     check_eq "mcp stub ignores unrelated substrings" \
         "$(sed -n '2p' "$tmp/mcp-sandbox/.probe/activations.jsonl")" "mcp get_skill rust-web"
+    check_eq "mcp stub keeps the root id" \
+        "$(printf '%s\n' "$mcp_out" | sed -n '3p')" \
+        '{"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"loaded rust-async"}]}}'
 
     # Probe names with spaces must not be word-split in the JSON report.
     rec_probe=("space probe" "space probe")

@@ -40,8 +40,10 @@ strongest first:
 | -1 `none` | nothing found | |
 
 Evidence is read only from structural sources: a JSON tool-call event in the
-agent trace (a tool-event marker, a `skill`/`get_skill`/`route_and_load` tool
-name and the id in its arguments) or the sentinel file. Free text from the
+agent trace before the answer's `## Routing` marker (a tool-event marker, a
+`skill`/`get_skill`/`route_and_load` tool name and the id in its argument
+payload) or the sentinel file. Text-output CLIs emit no JSON events, so they
+cannot evidence attach/mcp without a sentinel. Free text from the
 model - "I loaded rust-async", `[skill] rust-async`, "I will NOT call
 `get_skill`" - never counts, even when it sits inside a JSON text event. The
 sentinel is a plain-text file with one record per line:
@@ -119,7 +121,8 @@ per arm and writes one transcript per run (`<agent>-<probe>-<arm>-runN.md`). For
 interval, computed with integer fixed-point arithmetic so the harness keeps no
 new dependency. Bounds are floored to three decimals on both ends (e.g.
 1500/3000 -> `0.482 0.517`) and the square root is scaled adaptively, so large
-n cannot overflow int64. With an even number of runs a tie is a `0.5` median and counts
+n cannot overflow int64 up to n ~ 245000 (the intermediate B is still formed
+in int64); aggregate more runs in ruststack if you need more. With an even number of runs a tie is a `0.5` median and counts
 as FAIL (no strict majority). `summary.md` and `summary.json` (agent, CLI
 version, model, arms, per-probe stats, totals, McNemar comparisons and the
 negative-probe attachment counts) are written to
