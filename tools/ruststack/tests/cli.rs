@@ -618,6 +618,20 @@ fn installs_each_new_adapter_and_check_verifies_it() {
                 .is_file(),
             "{target}: missing the portable router"
         );
+        if target == "aider" {
+            assert!(
+                dest.path().join(".aider.conf.yml").is_file(),
+                "aider: missing the always-on config"
+            );
+        }
+        if target == "zed" || target == "amp" {
+            assert!(
+                dest.path()
+                    .join(".agents/skills/rust-core/SKILL.md")
+                    .is_file(),
+                "{target}: missing the shared skills directory"
+            );
+        }
 
         let check = run(
             &root,
@@ -637,6 +651,65 @@ fn installs_each_new_adapter_and_check_verifies_it() {
     }
 }
 
+#[test]
+fn aider_install_merges_an_existing_config_and_check_is_idempotent() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    let dest_arg = dest.path().to_str().unwrap();
+    let config = dest.path().join(".aider.conf.yml");
+    // An indentless block list is what Python's yaml.dump emits.
+    std::fs::write(
+        &config,
+        "# mine\nmodel: gpt-5\nread:\n- docs/design.md\n- \"notes/other.md\"\nother:\n  nested: true\n",
+    )
+    .unwrap();
+
+    let output = run(&root, &["install", "--target", "aider", "--dest", dest_arg]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        "# mine\nmodel: gpt-5\nread:\n- docs/design.md\n- \"notes/other.md\"\n- CONVENTIONS.md\nother:\n  nested: true\n"
+    );
+
+    let check = run(
+        &root,
+        &[
+            "install", "--target", "aider", "--dest", dest_arg, "--check",
+        ],
+    );
+    assert!(
+        check.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
+fn aider_install_rejects_an_unsupported_read_value() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    std::fs::write(dest.path().join(".aider.conf.yml"), "read:\n  a: b\n").unwrap();
+    let output = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "aider",
+            "--dest",
+            dest.path().to_str().unwrap(),
+        ],
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("mapping"), "{stderr}");
+    // The pre-flight rejected it before writing anything else.
+    assert_eq!(std::fs::read_dir(dest.path()).unwrap().count(), 1);
+}
 #[test]
 fn install_with_cli_ships_the_real_binary() {
     let root = workspace_root();
@@ -720,7 +793,8 @@ fn install_global_uses_each_cli_config_root() {
             .expect("run ruststack")
     };
 
-    let output = run_global(&["install", "--target", "opencode,claude,copilot", "--global"]);
+    let targets = "opencode,claude,codex,gemini,copilot";
+    let output = run_global(&["install", "--target", targets, "--global"]);
     assert!(
         output.status.success(),
         "stderr: {}",
@@ -738,19 +812,23 @@ fn install_global_uses_each_cli_config_root() {
             .join(".claude/skills/rust-core/SKILL.md")
             .is_file()
     );
+    assert!(home.path().join(".codex/AGENTS.md").is_file());
+    assert!(home.path().join(".gemini/GEMINI.md").is_file());
     assert!(
         home.path()
             .join(".copilot/copilot-instructions.md")
             .is_file()
     );
+    // Native skills: each CLI namespace plus the shared ~/.agents/skills
+    // written once for Codex.
+    for dir in [".copilot/skills", ".gemini/skills", ".agents/skills"] {
+        assert!(
+            home.path().join(dir).join("rust-core/SKILL.md").is_file(),
+            "missing {dir}"
+        );
+    }
 
-    let check = run_global(&[
-        "install",
-        "--target",
-        "opencode,claude,copilot",
-        "--global",
-        "--check",
-    ]);
+    let check = run_global(&["install", "--target", targets, "--global", "--check"]);
     assert!(
         check.status.success(),
         "stdout: {}\nstderr: {}",

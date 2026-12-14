@@ -51,14 +51,23 @@ pack at `.rust-super-skills/bin/`.
 
 ## Project-local layout
 
-| Target | Skill files | Adapter |
+| Target | Native skill directories | Adapter |
 |---|---|---|
-| `opencode` | `.opencode/skills/<skill>/SKILL.md` + portable tree | `AGENTS.md` + `.opencode/command/rust-sync.md` + `.opencode/plugins/rust-super-skills/index.js` |
-| `claude` | `.claude/skills/<skill>/SKILL.md` + portable tree | `CLAUDE.md` + `.claude/commands/rust-sync.md` |
-| `codex` | portable tree | `AGENTS.md` |
-| `gemini` | portable tree | `GEMINI.md` |
-| `cursor` | portable tree | `.cursor/rules/rust-super-skills.mdc` |
-| `copilot` | portable tree | `.github/copilot-instructions.md` |
+| `opencode` | `.opencode/skills/`, `.agents/skills/` | `AGENTS.md` + `.opencode/command/rust-sync.md` + `.opencode/plugins/rust-super-skills/index.js` |
+| `claude` | `.claude/skills/` | `CLAUDE.md` + `.claude/commands/rust-sync.md` |
+| `codex` | `.agents/skills/` | `AGENTS.md` |
+| `gemini` | `.gemini/skills/`, `.agents/skills/` | `GEMINI.md` |
+| `cursor` | `.cursor/skills/` | `.cursor/rules/rust-super-skills.mdc` |
+| `copilot` | `.github/skills/`, `.agents/skills/` | `.github/copilot-instructions.md` |
+| `zed` | `.agents/skills/` | `.rules` |
+| `windsurf` | `.devin/skills/` | `.windsurf/rules/rust-super-skills.md` |
+| `continue` | – | `.continue/rules/rust-super-skills.md` |
+| `aider` | – (always-on `.aider.conf.yml`) | `CONVENTIONS.md` |
+| `amp` | `.agents/skills/` | `AGENTS.md` |
+
+`.agents/skills/` is shared by Codex, Gemini CLI, Copilot CLI, Zed, Amp and
+OpenCode compatibility; when several targets are installed it is written once
+(the install plan de-duplicates by destination path).
 
 The full per-CLI capability matrix (instructions file, native skills
 directories, global root, hook mechanism, MCP configuration, verification date
@@ -66,6 +75,11 @@ and adapter templates) lives in `adapters/capabilities.toml` and is rendered to
 [reference/agents.md](reference/agents.md). Regenerate it with
 `ruststack capabilities`; CI runs `ruststack capabilities --check` and fails
 when the document drifts from the matrix.
+
+For a global install, adapter references are rewritten by replacing the first
+component of the target's first `skills.project` entry (`.opencode`,
+`.claude`, ...) with the resolved global root: keep the CLI's own namespace
+first in that list.
 
 Matrix paths are `/`-separated on every platform (backslashes are rejected)
 and relative to their root unless they start with `~` or `/`. Validation
@@ -122,9 +136,9 @@ every project. It cannot be combined with `--dest`.
 |---|---|---|---|
 | OpenCode | `$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`) | `skills/` | `AGENTS.md` |
 | Claude Code | `$CLAUDE_CONFIG_DIR` (default `~/.claude`) | `skills/` | `CLAUDE.md` |
-| Codex | `$CODEX_HOME` (default `~/.codex`) | – (user skills are read from `~/.agents/skills`) | `AGENTS.md` |
-| Gemini CLI | `~/.gemini` | – | `GEMINI.md` |
-| Copilot CLI | `$COPILOT_HOME` (default `~/.copilot`) | – | `copilot-instructions.md` |
+| Codex | `$CODEX_HOME` (default `~/.codex`) | `~/.agents/skills/` | `AGENTS.md` |
+| Gemini CLI | `~/.gemini` | `skills/` | `GEMINI.md` |
+| Copilot CLI | `$COPILOT_HOME` (default `~/.copilot`) | `skills/` | `copilot-instructions.md` |
 | Cursor | not supported | – | – |
 
 Honest caveats:
@@ -133,18 +147,30 @@ Honest caveats:
   are edited in the app/account, and global `.mdc` files under `~/.cursor/rules`
   are not loaded. The adapters added for Zed, Windsurf, Continue, Aider and Amp
   are skipped too: their global instruction paths are not verified. Use the
-  project-local install for all of them.
+  project-local install for all of them. A target with an unverified global
+  root is skipped even when its skills directory is verified.
 - The `/rust-sync` command stays project-local: it runs `cargo run -p ruststack`
   against a pack checkout, so it would fail in an unrelated project.
 - **Gemini CLI** custom commands must be TOML, so even project installs only
   ship the Markdown command for OpenCode and Claude Code. Its global context
   file is `~/.gemini/GEMINI.md`.
-- **Codex** reads user skills from `~/.agents/skills`, not `~/.codex/skills`; the
-  global install ships `AGENTS.md` plus the portable tree under `~/.codex`.
-- **Copilot** has no skills directory; only instruction files are installed.
-- Each global root gets its own `.rust-super-skills/` tree (portable skills,
-  manifest, optional CLI and references), and adapter references are rewritten
-  to absolute paths under that root so they resolve outside a project checkout.
+- **Codex** reads user skills from `~/.agents/skills`, not `~/.codex/skills`;
+  the global install ships `AGENTS.md` plus the portable tree under `~/.codex`
+  and the native skills under `~/.agents/skills` (installed once, shared).
+- **Gemini CLI** and **Copilot CLI** read native skills from `skills/` under
+  their own global root (`~/.gemini/skills`, `~/.copilot/skills`).
+- **Aider** has no skills directory: `install --target aider` merges
+  `read: CONVENTIONS.md` into `.aider.conf.yml` so every session loads the
+  conventions. An existing file is edited in place: other keys, comments, an
+  existing `read` scalar or list are preserved, and a second run changes
+  nothing. `--check` reports the file as `[missing]` until the entry exists.
+  Aider reads `.aider.conf.yml` only: `.aider.conf.yaml` is not a supported
+  config name and is left untouched.
+- Each CLI global root gets its own `.rust-super-skills/` tree (portable
+  skills, manifest, optional CLI and references), and adapter references are
+  rewritten to absolute paths under that root so they resolve outside a project
+  checkout. A shared native skills root (`~/.agents/skills`) gets only the
+  skill files, so different target selections can share it without conflicting.
   `--with-references` and `--with-cli` therefore duplicate the snapshot/binary
   into every selected root.
 

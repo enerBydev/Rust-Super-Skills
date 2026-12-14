@@ -18,6 +18,13 @@
 # create a literal file name instead of a directory. Validation resolves global
 # roots from these declarations (not from the process environment), so
 # `ruststack validate` and `ruststack capabilities --check` agree.
+#
+# `skills.project` and `skills.global` are lists: a CLI may read a shared
+# directory (`.agents/skills`) plus its own namespace. Entries of
+# `skills.global` that start with `~` are their own root (e.g.
+# `~/.agents/skills` for Codex) and are installed once even when several
+# targets declare them. `merge` adds an always-on key to an existing config
+# file in place, preserving the user's other keys and comments.
 
 schema_version = 1
 
@@ -26,7 +33,7 @@ name = "opencode"
 verified_at = "2026-12-13"
 doc_url = "https://opencode.ai/docs/"
 instructions = { project = "AGENTS.md", global = "AGENTS.md" }
-skills = { status = "verified", project = ".opencode/skills", global = "skills" }
+skills = { status = "verified", project = [".opencode/skills", ".agents/skills"], global = ["skills"] }
 global_root = { status = "verified", env = "XDG_CONFIG_HOME", join = "opencode", default = "~/.config/opencode" }
 # The project-local plugin is the verified prompt hook for OpenCode.
 hook = { status = "verified", mechanism = "plugin", config = ".opencode/plugins/rust-super-skills/index.js" }
@@ -42,7 +49,7 @@ name = "claude"
 verified_at = "2026-12-13"
 doc_url = "https://docs.anthropic.com/en/docs/claude-code"
 instructions = { project = "CLAUDE.md", global = "CLAUDE.md" }
-skills = { status = "verified", project = ".claude/skills", global = "skills" }
+skills = { status = "verified", project = [".claude/skills"], global = ["skills"] }
 global_root = { status = "verified", env = "CLAUDE_CONFIG_DIR", default = "~/.claude" }
 hook = { status = "unverified" }
 mcp = { status = "unverified" }
@@ -56,8 +63,10 @@ name = "codex"
 verified_at = "2026-12-13"
 doc_url = "https://developers.openai.com/codex/"
 instructions = { project = "AGENTS.md", global = "AGENTS.md" }
-# Codex reads user skills from ~/.agents/skills, not from ~/.codex/skills.
-skills = { status = "unverified" }
+# Codex reads project and user skills from .agents/skills (also the shared
+# directory of Gemini CLI, Copilot CLI, Zed, Amp and OpenCode compatibility),
+# not from .codex/skills.
+skills = { status = "verified", project = [".agents/skills"], global = ["~/.agents/skills"] }
 global_root = { status = "verified", env = "CODEX_HOME", default = "~/.codex" }
 hook = { status = "unverified" }
 mcp = { status = "unverified" }
@@ -70,7 +79,7 @@ name = "gemini"
 verified_at = "2026-12-13"
 doc_url = "https://github.com/google-gemini/gemini-cli"
 instructions = { project = "GEMINI.md", global = "GEMINI.md" }
-skills = { status = "unverified" }
+skills = { status = "verified", project = [".gemini/skills", ".agents/skills"], global = ["skills"] }
 global_root = { status = "verified", default = "~/.gemini" }
 hook = { status = "unverified" }
 mcp = { status = "unverified" }
@@ -83,7 +92,7 @@ name = "cursor"
 verified_at = "2026-12-13"
 doc_url = "https://docs.cursor.com/"
 instructions = { project = ".cursor/rules/rust-super-skills.mdc" }
-skills = { status = "unverified" }
+skills = { status = "verified", project = [".cursor/skills"] }
 # Cursor User Rules live in the app/account settings; global .mdc files under
 # ~/.cursor/rules are not loaded, so no global root is declared.
 global_root = { status = "unverified" }
@@ -98,8 +107,7 @@ name = "copilot"
 verified_at = "2026-12-13"
 doc_url = "https://docs.github.com/en/copilot"
 instructions = { project = ".github/copilot-instructions.md", global = "copilot-instructions.md" }
-# Copilot has no skills directory: only instruction files are installed.
-skills = { status = "unverified" }
+skills = { status = "verified", project = [".github/skills", ".agents/skills"], global = ["skills"] }
 global_root = { status = "verified", env = "COPILOT_HOME", default = "~/.copilot" }
 hook = { status = "unverified" }
 mcp = { status = "unverified" }
@@ -112,7 +120,7 @@ name = "zed"
 verified_at = "2026-12-13"
 doc_url = "https://zed.dev/docs/"
 instructions = { project = ".rules" }
-skills = { status = "unverified" }
+skills = { status = "verified", project = [".agents/skills"] }
 global_root = { status = "unverified" }
 hook = { status = "unverified" }
 mcp = { status = "unverified" }
@@ -125,7 +133,7 @@ name = "windsurf"
 verified_at = "2026-12-13"
 doc_url = "https://docs.windsurf.com/"
 instructions = { project = ".windsurf/rules/rust-super-skills.md" }
-skills = { status = "unverified" }
+skills = { status = "verified", project = [".devin/skills"] }
 global_root = { status = "unverified" }
 hook = { status = "unverified" }
 mcp = { status = "unverified" }
@@ -151,7 +159,11 @@ name = "aider"
 verified_at = "2026-12-13"
 doc_url = "https://aider.chat/docs/"
 instructions = { project = "CONVENTIONS.md" }
+# Aider has no skills directory: always-on instructions are loaded through the
+# `read` list of .aider.conf.yml, merged in place (other keys and comments are
+# preserved and a second run is a no-op).
 skills = { status = "unverified" }
+merge = { status = "verified", path = ".aider.conf.yml", key = "read", value = "CONVENTIONS.md" }
 global_root = { status = "unverified" }
 hook = { status = "unverified" }
 mcp = { status = "unverified" }
@@ -164,7 +176,7 @@ name = "amp"
 verified_at = "2026-12-13"
 doc_url = "https://ampcode.com/manual"
 instructions = { project = "AGENTS.md" }
-skills = { status = "unverified" }
+skills = { status = "verified", project = [".agents/skills"] }
 global_root = { status = "unverified" }
 hook = { status = "unverified" }
 mcp = { status = "unverified" }
