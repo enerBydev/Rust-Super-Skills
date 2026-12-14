@@ -2,7 +2,9 @@ import { Plugin } from "@opencode/plugin"
 
 const ROUTER_ID = "rust-super-skills"
 const ROUTE_TIMEOUT_MS = 1500
+const ROUTE_KILL_GRACE_MS = 250
 const BIN_RELATIVE = ".rust-super-skills/bin"
+const TIMEOUT = Symbol("route timeout")
 // Coarse Rust signal, used only when `ruststack route` cannot answer.
 const RUST_FALLBACK = /\b(?:rust|cargo)\b|\.rs\b/i
 
@@ -16,6 +18,29 @@ async function exists(path) {
   } catch {
     return false
   }
+}
+
+function parentOf(path) {
+  const trimmed = path.replace(/[\\/]+$/, "")
+  const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"))
+  return slash > 0 ? trimmed.slice(0, slash) : ""
+}
+
+function isUnder(path, root) {
+  if (!root) return true
+  const normalized = path.replace(/\\/g, "/")
+  const prefix = root.replace(/\\/g, "/").replace(/\/$/, "")
+  return normalized === prefix || normalized.startsWith(prefix + "/")
+}
+
+// Only route over this pack: the catalog may contain skills from other
+// installed packs, and the router's related list must not cross packs.
+function packSkillPaths(catalog, router) {
+  const root = typeof router?.path === "string" ? parentOf(parentOf(router.path)) : ""
+  return catalog
+    .filter((skill) => typeof skill?.path === "string" && skill.path.length > 0)
+    .filter((skill) => skill.id === ROUTER_ID || isUnder(skill.path, root))
+    .map((skill) => skill.path)
 }
 
 // The CLI ships in .rust-super-skills/bin with `install --with-cli`; PATH is
@@ -42,48 +67,124 @@ async function findRuststack(skillPaths) {
   }
 }
 
+// SIGTERM, then SIGKILL after a grace period, and never wait past it: a child
+// that ignores signals or a wrapper that keeps stdout open must not hang the
+// prompt.
+async function terminate(proc) {
+  try {
+    proc.kill?.("SIGTERM")
+  } catch {
+    // Already gone.
+  }
+  const exited = Promise.resolve(proc.exited).catch(() => {})
+  const grace = new Promise((resolve) => setTimeout(resolve, ROUTE_KILL_GRACE_MS))
+  const first = await Promise.race([
+    exited.then(() => "exited"),
+    grace.then(() => "grace"),
+  ])
+  if (first === "exited") return
+  try {
+    proc.kill?.("SIGKILL")
+  } catch {
+    // Already gone.
+  }
+  const finalGrace = new Promise((resolve) => setTimeout(resolve, ROUTE_KILL_GRACE_MS))
+  await Promise.race([exited, finalGrace])
+}
+
 // Ask the Rust router for the decision. Returns null on any failure so the
 // caller can fail open; this adapter owns no matching rules of its own.
 async function routeQuery(paths, query) {
   const binary = await findRuststack(paths)
   if (!binary) return null
-  const args = [binary, "route", "--json", "--limit", "0"]
+  const args = [binary, "route", "--json", "--limit", "0", "--stdin"]
   for (const path of paths) args.push("--skill", path)
-  args.push("--", query)
   let proc
   try {
-    proc = Bun.spawn(args, { stdin: "ignore", stdout: "pipe", stderr: "ignore" })
+    proc = Bun.spawn(args, { stdin: "pipe", stdout: "pipe", stderr: "ignore" })
   } catch {
     return null
   }
-  const timer = setTimeout(() => {
-    try {
-      proc.kill()
-    } catch {
-      // The process already exited.
-    }
-  }, ROUTE_TIMEOUT_MS)
   try {
-    const output = await new Response(proc.stdout).text()
-    const code = await proc.exited
-    if (code !== 0) return null
-    const report = JSON.parse(output)
-    return Array.isArray(report?.candidates) ? report : null
+    proc.stdin?.write(query)
+    proc.stdin?.end()
   } catch {
+    await terminate(proc)
     return null
+  }
+
+  let timer
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(TIMEOUT), ROUTE_TIMEOUT_MS)
+  })
+  // Keep the reader so a timeout can cancel the stream even while it is read.
+  const reader =
+    typeof proc.stdout?.getReader === "function" ? proc.stdout.getReader() : null
+  const reading = (async () => {
+    let output = ""
+    if (reader) {
+      const decoder = new TextDecoder()
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        output +=
+          typeof value === "string"
+            ? value
+            : decoder.decode(value, { stream: true })
+      }
+      output += decoder.decode()
+    } else {
+      output = await new Response(proc.stdout).text()
+    }
+    const code = await proc.exited
+    return { output, code }
+  })().catch(() => null)
+
+  try {
+    const outcome = await Promise.race([reading, deadline])
+    if (outcome === TIMEOUT) {
+      await terminate(proc)
+      try {
+        if (reader) await reader.cancel()
+        else await proc.stdout?.cancel?.()
+      } catch {
+        // The stream is already closed.
+      }
+      return null
+    }
+    if (!outcome || outcome.code !== 0) return null
+    try {
+      const report = JSON.parse(outcome.output)
+      return Array.isArray(report?.candidates) ? report : null
+    } catch {
+      return null
+    }
   } finally {
     clearTimeout(timer)
   }
 }
 
+// Keep only well-formed candidates for skills the host actually installed:
+// a broken or hostile report must never attach a domain that is not there.
+function validCandidates(report, catalogIds) {
+  return report.candidates.filter(
+    (candidate) =>
+      candidate &&
+      typeof candidate.skill === "string" &&
+      Number.isFinite(candidate.score) &&
+      catalogIds.has(candidate.skill),
+  )
+}
+
 // Attach the router plus at most one domain. `route` sorts candidates by
 // score descending, so the first domain is the winner and an equal second
-// score is a tie. No router candidate means the prompt is not a Rust task.
-function attachmentsFor(report, selected) {
-  const router = report.candidates.find((candidate) => candidate?.skill === ROUTER_ID)
+// score is a tie.
+function attachmentsFor(report, selected, catalogIds) {
+  const candidates = validCandidates(report, catalogIds)
+  const router = candidates.find((candidate) => candidate.skill === ROUTER_ID)
   if (!router) return []
   const ids = [ROUTER_ID]
-  const domains = report.candidates.filter((candidate) => candidate?.skill !== ROUTER_ID)
+  const domains = candidates.filter((candidate) => candidate.skill !== ROUTER_ID)
   const top = domains[0]
   if (!top) return ids
   const tied = domains.some((candidate, index) => index > 0 && candidate.score === top.score)
@@ -115,17 +216,24 @@ export default Plugin.define({
           const router = catalog.find((skill) => skill?.id === ROUTER_ID)
           if (!router) return
 
-          const paths = catalog
-            .map((skill) => skill?.path)
-            .filter((path) => typeof path === "string" && path.length > 0)
+          const catalogIds = new Set(
+            catalog.map((skill) => skill?.id).filter((id) => typeof id === "string"),
+          )
+          const paths = packSkillPaths(catalog, router)
 
           let attachments = []
-          if (typeof router.path === "string" && router.path.length > 0) {
+          const routerPath =
+            typeof router.path === "string" && router.path.length > 0
+          if (routerPath) {
             const report = await routeQuery(paths, text)
             if (report) {
-              attachments = attachmentsFor(report, selected)
+              attachments = attachmentsFor(report, selected, catalogIds)
+              // A valid report without the router can mean broken router
+              // metadata: fail open to the router for Rust-looking prompts.
+              if (attachments.length === 0 && RUST_FALLBACK.test(text)) {
+                attachments = [ROUTER_ID]
+              }
             } else if (RUST_FALLBACK.test(text)) {
-              // Broken metadata or a missing CLI: degrade to the router only.
               attachments = [ROUTER_ID]
             }
           } else if (RUST_FALLBACK.test(text)) {

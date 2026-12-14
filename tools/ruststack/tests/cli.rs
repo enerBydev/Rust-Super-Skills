@@ -215,6 +215,8 @@ fn opencode_plugin_delegates_routing_to_ruststack() {
         "export default Plugin.define({",
         "id: ROUTER_ID",
         "const ROUTE_TIMEOUT_MS = 1500",
+        "const ROUTE_KILL_GRACE_MS = 250",
+        "const TIMEOUT = Symbol(\"route timeout\")",
         "const RUST_FALLBACK = /\\b(?:rust|cargo)\\b|\\.rs\\b/i",
         "const BIN_RELATIVE = \".rust-super-skills/bin\"",
         "Bun.env?.RUSTSTACK_BIN",
@@ -222,11 +224,17 @@ fn opencode_plugin_delegates_routing_to_ruststack() {
         "ctx.session.hook(\"prompt\"",
         "ctx.skill.list()",
         "Array.isArray(result) ? result : result?.data",
-        "const args = [binary, \"route\", \"--json\", \"--limit\", \"0\"]",
+        "const args = [binary, \"route\", \"--json\", \"--limit\", \"0\", \"--stdin\"]",
         "args.push(\"--skill\", path)",
         "Bun.spawn(args,",
-        "proc.kill()",
-        "clearTimeout(timer)",
+        "proc.stdin?.write(query)",
+        "Promise.race([reading, deadline])",
+        "proc.kill?.(\"SIGTERM\")",
+        "proc.kill?.(\"SIGKILL\")",
+        "reader.cancel()",
+        "Number.isFinite(candidate.score)",
+        "catalogIds.has(candidate.skill)",
+        "packSkillPaths(catalog, router)",
         "function attachmentsFor",
         "selected.push({ id })",
     ] {
@@ -270,6 +278,7 @@ fn opencode_plugin_delegates_routing_to_ruststack() {
         "parseList",
         "Bun.file(router.path)",
         "Bun.file(skill.path)",
+        "args.push(\"--\", query)",
         "\"triggers\"",
         "\"related\"",
     ] {
@@ -278,6 +287,93 @@ fn opencode_plugin_delegates_routing_to_ruststack() {
             "plugin must not contain `{forbidden}`"
         );
     }
+}
+
+/// The plugin suite is the behavioral half of the adapter contract: it drives
+/// the real binary and the shared routing corpus. Skipped where node is absent.
+#[cfg(unix)]
+#[test]
+fn opencode_plugin_behavior_passes_its_node_suite() {
+    let root = workspace_root();
+    if Command::new("node").arg("--version").output().is_err() {
+        eprintln!("skipping: node is not available");
+        return;
+    }
+    let output = Command::new("node")
+        .args([
+            "--test",
+            "adapters/opencode/plugins/rust-super-skills/index.test.js",
+        ])
+        .current_dir(&root)
+        .env("RUSTSTACK_BIN", env!("CARGO_BIN_EXE_ruststack"))
+        .output()
+        .expect("run node --test");
+    assert!(
+        output.status.success(),
+        "node --test failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Every SKILL.md the pack ships, router first.
+fn pack_skill_paths(root: &Path) -> Vec<String> {
+    let mut paths = vec![root.join("SKILL.md").to_string_lossy().into_owned()];
+    let mut entries: Vec<_> = std::fs::read_dir(root.join("skills"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        paths.push(entry.path().join("SKILL.md").to_string_lossy().into_owned());
+    }
+    paths
+}
+
+#[test]
+fn route_skill_paths_are_read_only_and_ignore_root() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    let mut args: Vec<String> = vec![
+        "--root".into(),
+        "/definitely/not/a/pack".into(),
+        "--json".into(),
+        "route".into(),
+        "--stdin".into(),
+        "--limit".into(),
+        "0".into(),
+    ];
+    for path in pack_skill_paths(&root) {
+        args.push("--skill".into());
+        args.push(path);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = run_with_stdin(dest.path(), &args, "borrow checker");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        value["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate["skill"] == "rust-core"),
+        "{value}"
+    );
+    // The fast path must not discover the (bogus) pack, write metrics or
+    // create any file in the destination.
+    assert_eq!(std::fs::read_dir(dest.path()).unwrap().count(), 0);
+    assert!(!dest.path().join(".ruststack").exists());
+}
+
+#[test]
+fn route_without_skill_paths_still_needs_a_pack() {
+    let dest = tempfile::tempdir().unwrap();
+    let output = run(dest.path(), &["--json", "route", "rust"]);
+    assert!(!output.status.success());
 }
 
 #[test]

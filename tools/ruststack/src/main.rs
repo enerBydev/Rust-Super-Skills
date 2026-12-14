@@ -45,10 +45,12 @@ fn execute(cli: Cli) -> Result<u8> {
         query,
         limit,
         skill,
+        stdin,
     } = &cli.command
         && !skill.is_empty()
     {
-        let report = route::run_paths(skill, query, *limit);
+        let query = route_query(query, *stdin)?;
+        let report = route::run_paths(skill, &query, *limit);
         if cli.json {
             emit_json(&report)?;
         } else {
@@ -372,8 +374,14 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             }
             Ok(0)
         }
-        Command::Route { query, limit, .. } => {
-            let report = route::run(project, query, *limit)?;
+        Command::Route {
+            query,
+            limit,
+            stdin,
+            ..
+        } => {
+            let query = route_query(query, *stdin)?;
+            let report = route::run(project, &query, *limit)?;
             metrics.incr("candidates", report.candidates.len() as u64);
             if cli.json {
                 emit_json(&report)?;
@@ -431,6 +439,18 @@ fn dispatch(project: &Project, cli: &Cli, metrics: &mut MetricsRecorder) -> Resu
             Ok(if report.failed > 0 { 1 } else { 0 })
         }
     }
+}
+
+/// Resolve a `route` query from the positional argument or stdin.
+fn route_query(query: &Option<String>, stdin: bool) -> Result<String> {
+    if stdin {
+        let mut buffer = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut buffer)?;
+        return Ok(buffer);
+    }
+    query
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("route needs a query argument or --stdin"))
 }
 
 /// Emit a JSON report. Every CLI report carries a root `schema_version`:

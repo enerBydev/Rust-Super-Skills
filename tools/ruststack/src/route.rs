@@ -24,7 +24,12 @@ pub struct RouteReport {
     pub candidates: Vec<RouteCandidate>,
 }
 
-/// Score every domain skill by trigger/name matches and keep the best `limit`.
+/// Score the pack's domain skills (`skills/` tree) by trigger/name matches
+/// and keep the best `limit`.
+///
+/// The root router is not part of the `skills/` tree, so it is not ranked
+/// here. Use [`run_paths`] when the caller supplies the documents explicitly,
+/// including a router: that variant also applies the router's `related` list.
 pub fn run(project: &Project, query: &str, limit: usize) -> Result<RouteReport> {
     Ok(rank(skill_documents(project)?, query, limit))
 }
@@ -284,6 +289,21 @@ mod tests {
             .find(|candidate| candidate.skill == "rust-web")
             .expect("signals should route to rust-web");
         assert!(web.matched.contains(&"signal".to_string()));
+    }
+
+    #[test]
+    fn run_covers_domain_skills_only() {
+        let fixture = project_with_sources(Vec::new());
+        let report = run(&fixture.project, "rust borrow checker", 0).unwrap();
+        assert!(!report.candidates.is_empty());
+        assert!(
+            report
+                .candidates
+                .iter()
+                .all(|candidate| candidate.skill != "rust-super-skills"),
+            "the pack root router is not in the skills/ tree: {:?}",
+            report.candidates
+        );
     }
 
     #[test]

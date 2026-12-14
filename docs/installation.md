@@ -67,13 +67,23 @@ references/CLI/link mode were used).
 
 The OpenCode plugin is project-local at
 `.opencode/plugins/rust-super-skills/index.js`. On Rust prompts it asks the
-`ruststack` CLI (`route --json`) for the routing decision and attaches the
-router plus at most one domain skill; the adapter owns no matching rules of its
-own. The CLI is found through `RUSTSTACK_BIN`, `.rust-super-skills/bin`
+`ruststack` CLI (`route --json --stdin`) for the routing decision and attaches
+the router plus at most one domain skill; the adapter owns no matching rules of
+its own. The CLI is found through `RUSTSTACK_BIN`, `.rust-super-skills/bin`
 (installed by `install --with-cli`) or `PATH`. The plugin never rewrites the
 prompt and fails open: no attachments when the skill catalog is unavailable,
-router only when the CLI is missing or its metadata is broken. Routing answers
-are bounded by a short timeout.
+router only when the CLI is missing or its metadata is broken. Prompts travel
+over stdin, and every routing call is bounded by a deadline that escalates
+`SIGTERM` to `SIGKILL` and cancels stdout, so a stuck child cannot hang the
+prompt.
+
+`route --skill <SKILL.md>` ranks exactly the given documents, applies the
+router's `related` list when a router is among them and ignores `--root`
+(no pack is discovered). Without `--skill`, `route` ranks only the pack's
+`skills/` tree, which does not contain the root router. The positional form
+`ruststack route "<query>"` still puts the query in argv, subject to the OS
+argument limit (roughly 128 KiB per argument on Linux, a 32 KiB command line on
+Windows): use `--stdin` for long prompts.
 
 The routing corpus in `evals/routing-fixtures.json` is shared by the Rust
 router test and the plugin's `node --test` suite, so both sides must agree on

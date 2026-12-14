@@ -1,14 +1,15 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { spawn as spawnProcess, spawnSync } from "node:child_process"
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
+import { Readable } from "node:stream"
 import test from "node:test"
 import vm from "node:vm"
 import { fileURLToPath } from "node:url"
 
 const source = readFileSync(new URL("./index.js", import.meta.url), "utf8")
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url))
-const router = { id: "rust-super-skills", path: "/pack/SKILL.md" }
+const router = { id: "rust-super-skills", path: "/pack/skills/rust-super-skills/SKILL.md" }
 const domainA = { id: "domain-a", path: "/pack/skills/domain-a/SKILL.md" }
 const domainB = { id: "domain-b", path: "/pack/skills/domain-b/SKILL.md" }
 
@@ -37,6 +38,7 @@ async function prompt(text, options = {}) {
   const context = {
     Plugin: { define: (definition) => definition },
     Response,
+    TextDecoder,
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
     process: { platform: "linux" },
@@ -54,14 +56,23 @@ async function prompt(text, options = {}) {
           },
         }
       },
-      spawn(args) {
-        spawned.push(args)
-        const result = route(args)
-        if (result instanceof Error) throw result
-        if (typeof result === "string") {
-          return { stdout: result, exited: Promise.resolve(0), kill() {} }
+      spawn(args, spawnOptions) {
+        const stdin = {
+          text: "",
+          write(chunk) {
+            this.text += chunk
+          },
+          end() {},
         }
-        return result
+        const result = route(args, spawnOptions)
+        if (result instanceof Error) throw result
+        const proc =
+          typeof result === "string"
+            ? { stdout: result, exited: Promise.resolve(0), kill() {} }
+            : result
+        const merged = { stdin, ...proc }
+        spawned.push({ args, options: spawnOptions, stdin: merged.stdin })
+        return merged
       },
     },
   }
@@ -100,34 +111,115 @@ function ids(result) {
   return Array.from(result.skills ?? [], (skill) => skill.id)
 }
 
+function skillArgs(spawned) {
+  const args = spawned[0].args
+  const paths = []
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "--skill") paths.push(args[index + 1])
+  }
+  return paths
+}
+
+/// A Bun-like subprocess backed by a real OS process.
+function realProcess(command, args, hooks = {}) {
+  const child = spawnProcess(command, args, { stdio: ["pipe", "pipe", "ignore"] })
+  child.stdin.on("error", () => {})
+  const stdout = Readable.toWeb(child.stdout)
+  const getReader = stdout.getReader.bind(stdout)
+  stdout.getReader = (...args) => {
+    const reader = getReader(...args)
+    const cancel = reader.cancel.bind(reader)
+    reader.cancel = async (reason) => {
+      hooks.onCancel?.()
+      return cancel(reason)
+    }
+    return reader
+  }
+  return {
+    stdin: {
+      write(chunk) {
+        try {
+          child.stdin.write(chunk)
+        } catch {}
+      },
+      end() {
+        try {
+          child.stdin.end()
+        } catch {}
+      },
+    },
+    stdout,
+    exited: new Promise((resolve) => {
+      child.on("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)))
+    }),
+    kill(signal) {
+      hooks.onKill?.(signal)
+      try {
+        child.kill(signal)
+      } catch {}
+    },
+  }
+}
+
+/// A Bun-like subprocess whose command runs only once stdin is complete.
+function stdinProcess(run) {
+  let input = ""
+  let controller
+  const stdout = new ReadableStream({
+    start(value) {
+      controller = value
+    },
+  })
+  let resolveExited
+  const exited = new Promise((resolve) => {
+    resolveExited = resolve
+  })
+  return {
+    stdin: {
+      write(chunk) {
+        input += chunk
+      },
+      end() {
+        const result = run(input)
+        controller.enqueue(new TextEncoder().encode(result.stdout))
+        controller.close()
+        resolveExited(result.code)
+      },
+    },
+    stdout,
+    exited,
+    kill() {
+      try {
+        controller.close()
+      } catch {}
+      resolveExited(1)
+    },
+  }
+}
+
 test("attaches the router and the top domain from the Rust decision", async () => {
   const result = await prompt("Rust tokio channel", {
     route: () =>
-      report([
-        candidate("domain-a", 2),
-        candidate("rust-super-skills", 1),
-      ]),
+      report([candidate("domain-a", 2), candidate("rust-super-skills", 1)]),
   })
   assert.deepEqual(ids(result), ["rust-super-skills", "domain-a"])
   assert.equal(result.text, "Rust tokio channel")
 })
 
-test("delegates matching to ruststack instead of reading SKILL.md", async () => {
+test("sends the prompt over stdin instead of argv", async () => {
   const result = await prompt("Rust tokio", {
     route: () =>
-      report([
-        candidate("rust-super-skills", 1),
-        candidate("domain-a", 1),
-      ]),
+      report([candidate("rust-super-skills", 1), candidate("domain-a", 1)]),
   })
   assert.deepEqual(ids(result), ["rust-super-skills", "domain-a"])
-  assert.equal(result.spawned.length, 1)
-  const args = result.spawned[0]
+  const [{ args, options, stdin }] = result.spawned
   assert.equal(args[1], "route")
   assert.ok(args.includes("--json"))
+  assert.ok(args.includes("--stdin"))
   assert.ok(args.includes("--skill"))
-  assert.equal(args[args.length - 2], "--")
-  assert.equal(args[args.length - 1], "Rust tokio")
+  assert.ok(!args.includes("Rust tokio"), "the prompt must not be an argument")
+  assert.equal(options.stdin, "pipe")
+  assert.equal(stdin.text, "Rust tokio")
 })
 
 test("attaches no domain on a tie", async () => {
@@ -149,15 +241,55 @@ test("attaches the router alone when only the router matches", async () => {
   assert.deepEqual(ids(result), ["rust-super-skills"])
 })
 
-test("attaches nothing when the router does not match", async () => {
-  const result = await prompt("Write a Python script that parses JSON", {
+test("fails open to the router when router metadata is missing", async () => {
+  const brokenRouter = await prompt("Rust tokio", {
     route: () => report([candidate("domain-a", 2)]),
   })
-  assert.deepEqual(ids(result), [])
-  assert.equal(result.text, "Write a Python script that parses JSON")
+  assert.deepEqual(ids(brokenRouter), ["rust-super-skills"])
+
+  const rustFile = await prompt("Review src/lib.rs", {
+    route: () => report([]),
+  })
+  assert.deepEqual(ids(rustFile), ["rust-super-skills"])
+
+  const nonRust = await prompt("make a pie", {
+    route: () => report([candidate("domain-a", 2)]),
+  })
+  assert.deepEqual(ids(nonRust), [])
 })
 
-test("fails open to the router when ruststack errors", async () => {
+test("ignores malformed or unknown candidates", async () => {
+  const result = await prompt("Rust tokio", {
+    route: () =>
+      report([
+        { skill: null, score: 9 },
+        { skill: 123, score: 9 },
+        { skill: "unknown-skill", score: 9 },
+        { skill: "domain-a", score: null },
+        candidate("rust-super-skills", 1),
+      ]),
+  })
+  assert.deepEqual(ids(result), ["rust-super-skills"])
+})
+
+test("routes only skills from the router's pack", async () => {
+  const packA = "/work/a/.opencode/skills"
+  const packB = "/work/b/.opencode/skills"
+  const result = await prompt("Rust tokio", {
+    catalog: [
+      { id: "rust-super-skills", path: `${packA}/rust-super-skills/SKILL.md` },
+      { id: "domain-b", path: `${packB}/domain-b/SKILL.md` },
+      { id: "domain-a", path: `${packA}/domain-a/SKILL.md` },
+    ],
+    route: () => report([candidate("rust-super-skills", 1)]),
+  })
+  assert.deepEqual(skillArgs(result.spawned).sort(), [
+    `${packA}/domain-a/SKILL.md`,
+    `${packA}/rust-super-skills/SKILL.md`,
+  ])
+})
+
+test("fails open when ruststack errors", async () => {
   const failed = await prompt("Rust tokio", {
     route: () => new Error("spawn failed"),
   })
@@ -189,23 +321,39 @@ test("fails open when no ruststack binary is available", async () => {
 })
 
 test("finds ruststack next to the installed skills", async () => {
-  const skill = { id: "domain-a", path: "/work/project/.opencode/skills/domain-a/SKILL.md" }
+  const skill = {
+    id: "domain-a",
+    path: "/work/project/.opencode/skills/domain-a/SKILL.md",
+  }
+  const localRouter = {
+    id: "rust-super-skills",
+    path: "/work/project/.opencode/skills/rust-super-skills/SKILL.md",
+  }
   const result = await prompt("Rust tokio", {
-    catalog: [router, skill],
+    catalog: [localRouter, skill],
     binary: null,
     which: null,
     existsPaths: new Set(["/work/project/.rust-super-skills/bin/ruststack"]),
     route: () => report([candidate("rust-super-skills", 1)]),
   })
   assert.deepEqual(ids(result), ["rust-super-skills"])
-  assert.equal(result.spawned[0][0], "/work/project/.rust-super-skills/bin/ruststack")
+  assert.equal(
+    result.spawned[0].args[0],
+    "/work/project/.rust-super-skills/bin/ruststack",
+  )
 })
 
-test("kills a hanging route subprocess and fails open", async () => {
-  let killed = false
+test("timeout escalates SIGTERM to SIGKILL and cancels stdout", async () => {
+  const signals = []
+  let cancelled = false
   let resolveExited
   const exited = new Promise((resolve) => {
     resolveExited = resolve
+  })
+  const stdout = new ReadableStream({
+    cancel() {
+      cancelled = true
+    },
   })
   const result = await prompt("Rust tokio", {
     timers: {
@@ -216,36 +364,79 @@ test("kills a hanging route subprocess and fails open", async () => {
       clearTimeout() {},
     },
     route: () => ({
-      stdout: "",
+      stdout,
       exited,
-      kill() {
-        killed = true
-        resolveExited(0)
+      kill(signal) {
+        signals.push(signal)
+        if (signal === "SIGKILL") resolveExited(0)
       },
     }),
   })
-  assert.equal(killed, true)
+  assert.deepEqual(signals, ["SIGTERM", "SIGKILL"])
+  assert.equal(cancelled, true)
   assert.deepEqual(ids(result), ["rust-super-skills"])
 })
+
+test(
+  "a real child that ignores SIGTERM is escalated to SIGKILL",
+  { skip: process.platform === "win32" },
+  async () => {
+    const signals = []
+    const result = await prompt("Rust tokio", {
+      route: () =>
+        realProcess(
+          process.execPath,
+          [
+            "-e",
+            "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)",
+          ],
+          { onKill: (signal) => signals.push(signal) },
+        ),
+    })
+    assert.deepEqual(ids(result), ["rust-super-skills"])
+    assert.deepEqual(signals, ["SIGTERM", "SIGKILL"])
+  },
+)
+
+test(
+  "a real child that keeps stdout open is cut at the deadline",
+  { skip: process.platform === "win32" },
+  async () => {
+    let cancelled = false
+    const started = Date.now()
+    const result = await prompt("Rust tokio", {
+      route: () =>
+        realProcess(
+          process.execPath,
+          [
+            "-e",
+            "require('node:child_process').spawn('sleep', ['2'], { stdio: 'inherit' })",
+          ],
+          {
+            onCancel: () => {
+              cancelled = true
+            },
+          },
+        ),
+    })
+    assert.deepEqual(ids(result), ["rust-super-skills"])
+    assert.equal(cancelled, true)
+    assert.ok(Date.now() - started < 3000)
+  },
+)
 
 test("respects an existing domain and never duplicates attachments", async () => {
   const existing = await prompt("Rust tokio channel", {
     skills: [{ id: "domain-b" }],
     route: () =>
-      report([
-        candidate("rust-super-skills", 1),
-        candidate("domain-a", 2),
-      ]),
+      report([candidate("rust-super-skills", 1), candidate("domain-a", 2)]),
   })
   assert.deepEqual(ids(existing).sort(), ["domain-b", "rust-super-skills"])
 
   const loaded = await prompt("Rust tokio channel", {
     skills: [{ id: "rust-super-skills" }, { id: "domain-a" }],
     route: () =>
-      report([
-        candidate("rust-super-skills", 1),
-        candidate("domain-a", 2),
-      ]),
+      report([candidate("rust-super-skills", 1), candidate("domain-a", 2)]),
   })
   assert.deepEqual(ids(loaded), ["rust-super-skills", "domain-a"])
 })
@@ -257,10 +448,7 @@ test("leaves non-array skills untouched and creates attachments when absent", as
 
   const absent = await prompt("Rust tokio", {
     route: () =>
-      report([
-        candidate("rust-super-skills", 1),
-        candidate("domain-a", 2),
-      ]),
+      report([candidate("rust-super-skills", 1), candidate("domain-a", 2)]),
   })
   assert.deepEqual(ids(absent), ["rust-super-skills", "domain-a"])
   assert.equal(absent.text, "Rust tokio")
@@ -300,10 +488,9 @@ const realCatalog = [
 
 function findRuststackBinary() {
   const names = process.platform === "win32" ? ["ruststack.exe"] : ["ruststack"]
-  const roots = [
-    process.env.CARGO_TARGET_DIR,
-    join(repoRoot, "target"),
-  ].filter(Boolean)
+  const roots = [process.env.CARGO_TARGET_DIR, join(repoRoot, "target")].filter(
+    Boolean,
+  )
   const candidates = [
     process.env.RUSTSTACK_BIN,
     ...roots.flatMap((root) =>
@@ -314,19 +501,6 @@ function findRuststackBinary() {
     ...names.map((name) => join(repoRoot, ".rust-super-skills/bin", name)),
   ].filter(Boolean)
   return candidates.find((candidate) => existsSync(candidate))
-}
-
-function runRuststack(binary, args) {
-  try {
-    const stdout = execFileSync(binary, args.slice(1), { encoding: "utf8" })
-    return { stdout, exited: Promise.resolve(0), kill() {} }
-  } catch (error) {
-    return {
-      stdout: error.stdout ?? "",
-      exited: Promise.resolve(error.status ?? 1),
-      kill() {},
-    }
-  }
 }
 
 test("shared routing corpus matches the Rust router", async () => {
@@ -340,7 +514,14 @@ test("shared routing corpus matches the Rust router", async () => {
     const result = await prompt(item.prompt, {
       catalog: realCatalog,
       binary,
-      route: (args) => runRuststack(binary, args),
+      route: (args) =>
+        stdinProcess((input) => {
+          const output = spawnSync(binary, args.slice(1), {
+            input,
+            encoding: "utf8",
+          })
+          return { stdout: output.stdout ?? "", code: output.status ?? 1 }
+        }),
     })
     const expected = item.expect === "none" ? [] : ["rust-super-skills"]
     if (!["none", "router", "tie"].includes(item.expect)) {

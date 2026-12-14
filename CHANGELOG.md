@@ -91,11 +91,14 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - OpenCode plugin routing has a single source of truth: the plugin calls
-  `ruststack route --json` (bounded by a short timeout, fail-open) instead of
-  re-implementing trigger matching, weights and generic-word filtering in
-  JavaScript. The Rust router now also honors the router's `related` list when
-  one is present, and `route --skill <SKILL.md>` routes explicit installed
-  files without discovering a pack on disk.
+  `ruststack route --json --stdin` instead of re-implementing trigger matching,
+  weights and generic-word filtering in JavaScript. Prompts no longer appear in
+  argv; the positional form is still bounded by the OS argument limit
+  (roughly 128 KiB per argument on Linux, a 32 KiB command line on Windows).
+  The Rust router honors the router's `related` list when one is present, and
+  `route --skill <SKILL.md>` ranks explicit installed files without
+  discovering a pack on disk; `--root` is ignored in that mode, while without
+  `--skill` only the `skills/` tree (not the root router) is ranked.
 - `search` and `scan` avoid the per-line allocations that dominated large
   knowledge snapshots: `search` keeps lines as slices of the file, borrows
   already-lowercase tokens and skips the ASCII fast path for multiline
@@ -118,6 +121,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- OpenCode plugin routing can no longer hang a prompt: the route call races a
+  deadline, escalates `SIGTERM` to `SIGKILL` and cancels stdout. Malformed or
+  foreign candidates are ignored, and a valid report missing the router fails
+  open to the router for Rust-looking prompts.
 - Offline crates.io fetches hash the cached bytes, so `verify` agrees with the
   recorded hash.
 - An empty `--digest` no longer suppresses `RUSTSTACK_LOCK_DIGEST`.
