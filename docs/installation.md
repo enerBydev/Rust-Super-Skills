@@ -76,6 +76,11 @@ and adapter templates) lives in `adapters/capabilities.toml` and is rendered to
 `ruststack capabilities`; CI runs `ruststack capabilities --check` and fails
 when the document drifts from the matrix.
 
+For a global install, adapter references are rewritten by replacing the first
+component of the target's first `skills.project` entry (`.opencode`,
+`.claude`, ...) with the resolved global root: keep the CLI's own namespace
+first in that list.
+
 Matrix paths are `/`-separated on every platform (backslashes are rejected)
 and relative to their root unless they start with `~` or `/`. Validation
 resolves global roots from the declarations, not from the process environment,
@@ -159,6 +164,8 @@ Honest caveats:
   conventions. An existing file is edited in place: other keys, comments, an
   existing `read` scalar or list are preserved, and a second run changes
   nothing. `--check` reports the file as `[missing]` until the entry exists.
+  Aider reads `.aider.conf.yml` only: `.aider.conf.yaml` is not a supported
+  config name and is left untouched.
 - Each CLI global root gets its own `.rust-super-skills/` tree (portable
   skills, manifest, optional CLI and references), and adapter references are
   rewritten to absolute paths under that root so they resolve outside a project

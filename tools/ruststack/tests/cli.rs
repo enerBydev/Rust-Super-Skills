@@ -657,7 +657,12 @@ fn aider_install_merges_an_existing_config_and_check_is_idempotent() {
     let dest = tempfile::tempdir().unwrap();
     let dest_arg = dest.path().to_str().unwrap();
     let config = dest.path().join(".aider.conf.yml");
-    std::fs::write(&config, "# mine\nmodel: gpt-5\nread: docs/design.md\n").unwrap();
+    // An indentless block list is what Python's yaml.dump emits.
+    std::fs::write(
+        &config,
+        "# mine\nmodel: gpt-5\nread:\n- docs/design.md\n- \"notes/other.md\"\nother:\n  nested: true\n",
+    )
+    .unwrap();
 
     let output = run(&root, &["install", "--target", "aider", "--dest", dest_arg]);
     assert!(
@@ -667,7 +672,7 @@ fn aider_install_merges_an_existing_config_and_check_is_idempotent() {
     );
     assert_eq!(
         std::fs::read_to_string(&config).unwrap(),
-        "# mine\nmodel: gpt-5\nread:\n  - docs/design.md\n  - CONVENTIONS.md\n"
+        "# mine\nmodel: gpt-5\nread:\n- docs/design.md\n- \"notes/other.md\"\n- CONVENTIONS.md\nother:\n  nested: true\n"
     );
 
     let check = run(
@@ -684,6 +689,27 @@ fn aider_install_merges_an_existing_config_and_check_is_idempotent() {
     );
 }
 
+#[test]
+fn aider_install_rejects_an_unsupported_read_value() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    std::fs::write(dest.path().join(".aider.conf.yml"), "read:\n  a: b\n").unwrap();
+    let output = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "aider",
+            "--dest",
+            dest.path().to_str().unwrap(),
+        ],
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("mapping"), "{stderr}");
+    // The pre-flight rejected it before writing anything else.
+    assert_eq!(std::fs::read_dir(dest.path()).unwrap().count(), 1);
+}
 #[test]
 fn install_with_cli_ships_the_real_binary() {
     let root = workspace_root();

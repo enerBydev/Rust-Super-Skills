@@ -32,8 +32,11 @@ All notable changes to this project are documented here. The format follows
   `~/.gemini/skills` and `~/.copilot/skills`.
 - Aider always-on: `install --target aider` merges `read: CONVENTIONS.md` into
   `.aider.conf.yml` in place. Existing keys, comments and an existing `read`
-  scalar or list are preserved, a second run is a no-op and `--check` verifies
-  the entry.
+  scalar, flow list (single or multi-line) or block list (any consistent
+  indentation, including column 0) are preserved, a second run is a no-op and
+  `--check` verifies the entry. Mappings, block scalars, anchors/tags and
+  duplicate `read` keys fail with an actionable error instead of producing
+  invalid YAML; the merged section is always re-parsed before writing.
 - Knowledge sources for Bevy, Tauri, Embassy, Ratatui, Diesel, SeaORM and
   MoonZoon.
 - Domain skills `rust-macros`, `rust-performance`, `rust-ffi`, `rust-security`,

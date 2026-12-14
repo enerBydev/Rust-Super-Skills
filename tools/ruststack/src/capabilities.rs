@@ -195,6 +195,62 @@ impl Capabilities {
                 }
             }
         }
+        // A skills directory nested under a file adapter destination would
+        // fail at install time with "Not a directory": reject it up front.
+        let project_files: Vec<(String, &str)> = self
+            .targets
+            .iter()
+            .flat_map(|capability| {
+                capability
+                    .adapters
+                    .iter()
+                    .filter_map(|adapter| adapter.project.as_deref())
+                    .map(|destination| {
+                        (normalize_destination(destination), capability.name.as_str())
+                    })
+            })
+            .collect();
+        for capability in &self.targets {
+            for skills in capability.skills.project() {
+                let skills = normalize_destination(skills);
+                for (destination, owner) in &project_files {
+                    if skills == *destination || skills.starts_with(&format!("{destination}/")) {
+                        errors.push(format!(
+                            "capabilities: {}: skills directory `{skills}` is nested under the adapter destination `{destination}` of `{owner}`",
+                            capability.name
+                        ));
+                    }
+                }
+            }
+        }
+        // Same rule for global destinations, per resolved root.
+        for capability in &self.targets {
+            let Some(root) = capability
+                .global_root
+                .resolve(&env.home, |name| env.var(name))
+            else {
+                continue;
+            };
+            for adapter in &capability.adapters {
+                let Some(destination) = adapter.global.as_deref() else {
+                    continue;
+                };
+                let file = root.join(destination);
+                for other in &self.targets {
+                    for skills in other.skills.resolve_global(&root, &env.home) {
+                        if skills == file || skills.starts_with(&file) {
+                            errors.push(format!(
+                                "capabilities: {}: skills directory `{}` is nested under the adapter destination `{}` of `{}`",
+                                other.name,
+                                skills.display(),
+                                file.display(),
+                                capability.name
+                            ));
+                        }
+                    }
+                }
+            }
+        }
         for target in Target::all() {
             if !seen.contains(target.label()) {
                 errors.push(format!("capabilities: missing target `{}`", target.label()));
@@ -1613,6 +1669,25 @@ doc_url = "https://example.com"
         let errors = capabilities.validate(&fixture.project);
         assert!(
             errors.iter().any(|error| error.contains("skills.global")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_skills_under_an_adapter_destination() {
+        let fixture = project_with_sources(Vec::new());
+        let mut capabilities = pack_matrix();
+        let zed = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "zed")
+            .unwrap();
+        zed.skills.project = vec![".rules/skills".to_string()];
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("nested under the adapter destination")),
             "{errors:?}"
         );
     }
