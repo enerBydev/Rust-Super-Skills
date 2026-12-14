@@ -121,7 +121,14 @@ pub fn validate(project: &Project) -> Result<ValidateReport> {
     match crate::capabilities::Capabilities::load(
         &project.path(crate::capabilities::CAPABILITIES_PATH),
     ) {
-        Ok(capabilities) => report.errors.extend(capabilities.validate(project)),
+        Ok(capabilities) => {
+            // Resolve global roots like `install --global` does, so two
+            // targets sharing a root (through an env override) are caught.
+            let env = crate::install::GlobalEnv::from_env(&capabilities).unwrap_or_default();
+            report
+                .errors
+                .extend(capabilities.validate_with_roots(project, &env));
+        }
         Err(err) => report.errors.push(format!("capabilities: {err:#}")),
     }
 
