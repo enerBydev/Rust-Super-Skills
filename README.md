@@ -88,7 +88,7 @@ cargo run -p ruststack -- search axum --domain web --max-per-file 3
 # Contexto mínimo + plantilla lista para el agente (sin LLM propio)
 cargo run -p ruststack -- ask "middleware de auth en axum"
 
-# Servidor MCP por stdio (tools: search, route, status)
+# Servidor MCP por stdio (tools: search, route, status, list_skills, get_skill, route_and_load)
 cargo run -p ruststack -- mcp
 
 # Índice de símbolos (rustdoc JSON si existe; si no, headings Markdown)
@@ -104,7 +104,9 @@ cargo run -p ruststack -- symbols query axum::middleware::from_fn
   `RUSTSTACK_EMBED_CMD` para vectorizar la consulta. Sin ambos cae a BM25 y lo
   indica en `note`: el pack no incluye modelo de embeddings y no finge calidad
   semántica.
-- `mcp` habla JSON-RPC 2.0 sobre stdio, sin binario extra en PATH.
+- `mcp` habla JSON-RPC 2.0 sobre stdio, sin binario extra en PATH: sirve
+  `search`, `route`, `status`, `list_skills`, `get_skill` y `route_and_load`,
+  y expone cada `SKILL.md` como recurso `skill://<name>/SKILL.md`.
 - `symbols build` indexa JSON de rustdoc si alguna fuente lo descarga; hoy el
   snapshot es Markdown, así que indexa headings como best-effort y lo reporta.
 

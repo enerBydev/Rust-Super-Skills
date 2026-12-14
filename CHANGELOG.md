@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- MCP skill serving: `list_skills`, `get_skill` and `route_and_load` tools
+  plus `skill://<name>/SKILL.md` resources over stdio, with a strict catalog
+  allowlist and token-budget truncation.
 - `lint` semantic compile for `rust,compile` fences: `rustc --emit=metadata`
   for self-contained snippets and a scratch Cargo crate (`cargo check
   --offline`) when `deps=` is declared; syntax checking is kept and both
