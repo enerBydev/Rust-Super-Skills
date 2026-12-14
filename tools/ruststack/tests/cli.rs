@@ -1685,3 +1685,198 @@ fn concurrent_hook_processes_append_well_formed_log_lines() {
         "{log}"
     );
 }
+
+// ── `install --hooks` ───────────────────────────────────────────────────────
+
+#[test]
+fn install_hooks_merges_settings_and_check_is_idempotent() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    let dest_arg = dest.path().to_str().unwrap();
+    std::fs::create_dir_all(dest.path().join(".claude")).unwrap();
+    std::fs::write(
+        dest.path().join(".claude/settings.json"),
+        "{\n  \"model\": \"opus\",\n  \"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"echo pre\"}]}]}\n}\n",
+    )
+    .unwrap();
+
+    let output = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "claude,gemini",
+            "--dest",
+            dest_arg,
+            "--hooks",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let settings: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dest.path().join(".claude/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(settings["model"], "opus");
+    assert_eq!(
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+        "echo pre"
+    );
+    assert_eq!(
+        settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"],
+        "ruststack hook claude"
+    );
+
+    let gemini: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dest.path().join(".gemini/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(gemini["hooks"]["BeforeAgent"][0]["matcher"], "*");
+    assert_eq!(
+        gemini["hooks"]["BeforeAgent"][0]["hooks"][0]["name"],
+        "rust-super-skills"
+    );
+    assert_eq!(
+        gemini["hooks"]["BeforeAgent"][0]["hooks"][0]["command"],
+        "ruststack hook gemini"
+    );
+
+    let check = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "claude,gemini",
+            "--dest",
+            dest_arg,
+            "--hooks",
+            "--check",
+        ],
+    );
+    assert!(
+        check.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    // Checking without --hooks reports the manifest mismatch with a hint.
+    let wrong = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "claude,gemini",
+            "--dest",
+            dest_arg,
+            "--check",
+        ],
+    );
+    assert!(!wrong.status.success());
+    let stdout = String::from_utf8_lossy(&wrong.stdout);
+    assert!(stdout.contains("re-run with --hooks"), "{stdout}");
+}
+
+#[test]
+fn install_hooks_skips_clis_without_a_verified_mechanism() {
+    let root = workspace_root();
+    let dest = tempfile::tempdir().unwrap();
+    let output = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "codex,copilot,cursor,opencode",
+            "--dest",
+            dest.path().to_str().unwrap(),
+            "--hooks",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for target in ["codex", "copilot", "cursor"] {
+        assert!(
+            stdout.contains(&format!("{target}: hook mechanism unverified")),
+            "{stdout}"
+        );
+    }
+    assert!(stdout.contains("opencode: hook is the plugin"), "{stdout}");
+    assert!(!dest.path().join(".codex/hooks.json").exists());
+    assert!(!dest.path().join(".github/hooks").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn install_hooks_end_to_end_injects_context() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let root = workspace_root();
+    let pack = hook_pack();
+    let output = run(
+        &root,
+        &[
+            "install",
+            "--target",
+            "claude",
+            "--dest",
+            pack.path().to_str().unwrap(),
+            "--hooks",
+            "--with-cli",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // Execute the exact command written into the settings file, the way the
+    // host does (through a shell, payload on stdin).
+    let settings: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(pack.path().join(".claude/settings.json")).unwrap(),
+    )
+    .unwrap();
+    let command = settings["hooks"]["UserPromptSubmit"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .current_dir(pack.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(hook_fixture("claude").as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let context = value["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(context.contains("HOOK-ROUTER-CANARY"), "{context}");
+    assert!(context.contains("HOOK-DOMAIN-CANARY"), "{context}");
+}

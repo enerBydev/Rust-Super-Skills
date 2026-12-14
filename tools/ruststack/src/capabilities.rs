@@ -296,6 +296,11 @@ impl Capabilities {
                     "unverified".to_string()
                 }
             ));
+            if capability.hook.status.is_verified()
+                && let Some(url) = &capability.hook.doc_url
+            {
+                out.push_str(&format!("- Hook docs: {url}\n"));
+            }
             out.push_str(&format!(
                 "- MCP: {}\n",
                 if capability.mcp.status.is_verified() {
@@ -731,6 +736,11 @@ impl GlobalRoot {
 }
 
 /// Prompt hook mechanism, when one is verified.
+///
+/// A `plugin` hook is a file installed by an adapter (OpenCode). A `command`
+/// hook is merged into an existing settings file by `install --hooks`: the
+/// event and entry shape (`matcher`, `name`) are declared here so the
+/// installer never hardcodes a CLI.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HookSpec {
@@ -740,13 +750,47 @@ pub struct HookSpec {
     pub mechanism: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<String>,
+    /// Settings file relative to the CLI's global root, when it differs
+    /// (`~/.claude/settings.json` is `settings.json`, not
+    /// `.claude/settings.json`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub global_config: Option<String>,
+    /// Settings file format. Only `json` is supported today.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    /// Host event the command is attached to (`UserPromptSubmit`, `BeforeAgent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    /// `ruststack hook <agent>` argument this entry runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// Group-level matcher, for hosts whose event group takes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matcher: Option<String>,
+    /// Command-level hook name, for hosts that require one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Vendor reference for this hook mechanism.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_url: Option<String>,
 }
 
 impl HookSpec {
+    /// True when `install --hooks` merges a command into `config`.
+    pub fn is_command(&self) -> bool {
+        self.status.is_verified() && self.mechanism.as_deref() == Some("command")
+    }
+
+    /// True when the hook is a file already installed by an adapter.
+    pub fn is_plugin(&self) -> bool {
+        self.status.is_verified() && self.mechanism.as_deref() == Some("plugin")
+    }
+
     fn validate(&self, label: &str, destinations: &BTreeSet<String>, errors: &mut Vec<String>) {
         match self.status {
             Verification::Verified => {
-                if self.mechanism.as_deref().is_none_or(str::is_empty) {
+                let mechanism = self.mechanism.as_deref().filter(|value| !value.is_empty());
+                if mechanism.is_none() {
                     errors.push(format!(
                         "capabilities: {label}: verified hook needs a mechanism"
                     ));
@@ -754,9 +798,18 @@ impl HookSpec {
                 match &self.config {
                     Some(config) => {
                         check_relative(&format!("{label}: hook.config"), config, errors);
-                        if !destinations.contains(&normalize_destination(config)) {
+                        if mechanism == Some("plugin")
+                            && !destinations.contains(&normalize_destination(config))
+                        {
                             errors.push(format!(
                                 "capabilities: {label}: hook.config `{config}` is not installed by any adapter"
+                            ));
+                        }
+                        if mechanism == Some("command")
+                            && destinations.contains(&normalize_destination(config))
+                        {
+                            errors.push(format!(
+                                "capabilities: {label}: command hook config `{config}` collides with an adapter destination"
                             ));
                         }
                     }
@@ -764,11 +817,73 @@ impl HookSpec {
                         "capabilities: {label}: verified hook needs a config path"
                     )),
                 }
+                if let Some(global) = &self.global_config {
+                    check_relative(&format!("{label}: hook.global_config"), global, errors);
+                }
+                match mechanism {
+                    Some("plugin") => {
+                        if self.format.is_some()
+                            || self.event.is_some()
+                            || self.agent.is_some()
+                            || self.matcher.is_some()
+                            || self.name.is_some()
+                            || self.global_config.is_some()
+                        {
+                            errors.push(format!(
+                                "capabilities: {label}: plugin hook must not declare format, event, agent, matcher, name or global_config"
+                            ));
+                        }
+                    }
+                    Some("command") => {
+                        match self.format.as_deref() {
+                            Some("json") => {}
+                            Some(other) => errors.push(format!(
+                                "capabilities: {label}: hook.format `{other}` is not supported (json)"
+                            )),
+                            None => errors.push(format!(
+                                "capabilities: {label}: command hook needs a format"
+                            )),
+                        }
+                        if self.event.as_deref().is_none_or(str::is_empty) {
+                            errors.push(format!(
+                                "capabilities: {label}: command hook needs an event"
+                            ));
+                        }
+                        match self.agent.as_deref() {
+                            Some(agent) if crate::hook::Agent::parse(agent).is_some() => {}
+                            Some(agent) => errors.push(format!(
+                                "capabilities: {label}: hook.agent `{agent}` has no hook output format"
+                            )),
+                            None => errors.push(format!(
+                                "capabilities: {label}: command hook needs an agent"
+                            )),
+                        }
+                    }
+                    Some(other) => errors.push(format!(
+                        "capabilities: {label}: unknown hook mechanism `{other}`"
+                    )),
+                    None => {}
+                }
+                if let Some(url) = &self.doc_url
+                    && !(url.starts_with("http://") || url.starts_with("https://"))
+                {
+                    errors.push(format!(
+                        "capabilities: {label}: hook.doc_url must start with http(s)://"
+                    ));
+                }
             }
             Verification::Unverified => {
-                if self.mechanism.is_some() || self.config.is_some() {
+                if self.mechanism.is_some()
+                    || self.config.is_some()
+                    || self.global_config.is_some()
+                    || self.format.is_some()
+                    || self.event.is_some()
+                    || self.agent.is_some()
+                    || self.matcher.is_some()
+                    || self.name.is_some()
+                {
                     errors.push(format!(
-                        "capabilities: {label}: unverified hook must not declare a mechanism or config"
+                        "capabilities: {label}: unverified hook must not declare a mechanism, config, global_config, format, event, agent, matcher or name"
                     ));
                 }
             }
@@ -1045,6 +1160,11 @@ fn global_root_cell(root: &GlobalRoot) -> String {
 
 fn hook_cell(hook: &HookSpec) -> String {
     match (&hook.mechanism, &hook.config) {
+        (Some(mechanism), Some(config)) if mechanism == "command" => {
+            let event = hook.event.as_deref().unwrap_or("-");
+            let format = hook.format.as_deref().unwrap_or("-");
+            format!("command at {} (`{event}`, {format})", code(config))
+        }
         (Some(mechanism), Some(config)) => format!("{mechanism} at {}", code(config)),
         _ => "unverified".to_string(),
     }
@@ -1783,5 +1903,92 @@ doc_url = "https://example.com"
                 .any(|error| error.contains("duplicate global destination")),
             "{errors:?}"
         );
+    }
+
+    #[test]
+    fn hook_specs_are_validated() {
+        let fixture = project_with_sources(Vec::new());
+
+        // The shipped matrix is valid: plugin hooks point at an adapter
+        // destination and command hooks at a merged settings file.
+        assert!(pack_matrix().validate(&fixture.project).is_empty());
+
+        // A command hook without an event or agent is rejected.
+        let mut capabilities = pack_matrix();
+        let claude = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "claude")
+            .unwrap();
+        claude.hook.event = None;
+        claude.hook.agent = None;
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors.iter().any(|error| error.contains("needs an event")),
+            "{errors:?}"
+        );
+        assert!(
+            errors.iter().any(|error| error.contains("needs an agent")),
+            "{errors:?}"
+        );
+
+        // A command hook cannot share a destination with an adapter.
+        let mut capabilities = pack_matrix();
+        let claude = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "claude")
+            .unwrap();
+        claude.hook.config = Some("CLAUDE.md".to_string());
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("collides with an adapter destination")),
+            "{errors:?}"
+        );
+
+        // An unknown agent has no output format.
+        let mut capabilities = pack_matrix();
+        let claude = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "claude")
+            .unwrap();
+        claude.hook.agent = Some("nope".to_string());
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("has no hook output format")),
+            "{errors:?}"
+        );
+
+        // An unverified hook carries no mechanism or config.
+        let mut capabilities = pack_matrix();
+        let codex = capabilities
+            .targets
+            .iter_mut()
+            .find(|capability| capability.name == "codex")
+            .unwrap();
+        codex.hook.mechanism = Some("command".to_string());
+        let errors = capabilities.validate(&fixture.project);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("unverified hook must not declare")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn verified_hooks_render_their_event_and_doc_link() {
+        let rendered = pack_matrix().render_markdown();
+        assert!(
+            rendered.contains("command at `.claude/settings.json` (`UserPromptSubmit`, json)"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("https://docs.anthropic.com/en/docs/claude-code/hooks"));
+        assert!(rendered.contains("plugin at `.opencode/plugins/rust-super-skills/index.js`"));
     }
 }

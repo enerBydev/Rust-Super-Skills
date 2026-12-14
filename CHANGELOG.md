@@ -12,6 +12,13 @@ All notable changes to this project are documented here. The format follows
   and OpenCode that reuses the deterministic router (router plus at most one
   domain), fails open on any error and logs activations (prompt hash only) to
   `.rust-super-skills/activation.jsonl`.
+- `install --hooks`: opt-in merge of the prompt hook into each CLI's settings
+  file (Claude Code `UserPromptSubmit` in `.claude/settings.json`, Gemini CLI
+  `BeforeAgent` in `.gemini/settings.json`, and their global equivalents).
+  User keys and existing hook groups are preserved, a stale entry is replaced
+  instead of duplicated, `--check` is idempotent and the capability matrix
+  declares every verified hook (config, event, agent, doc URL). CLIs without a
+  verified mechanism are reported as skipped.
 - MCP skill serving: `list_skills`, `get_skill` and `route_and_load` tools
   plus `skill://<name>/SKILL.md` resources over stdio, with a strict catalog
   allowlist and token-budget truncation.

@@ -7,9 +7,9 @@ Where each supported CLI reads instructions, native skills, hooks, MCP configura
 | Target | Instructions (project) | Instructions (global) | Skills (project) | Skills (global) | Global root | Hook | MCP | Merge | Verified |
 |---|---|---|---|---|---|---|---|---|---|
 | `opencode` | `AGENTS.md` | `AGENTS.md` | `.opencode/skills`, `.agents/skills` | `skills` | `$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`) | plugin at `.opencode/plugins/rust-super-skills/index.js` | unverified | unverified | 2026-12-13 |
-| `claude` | `CLAUDE.md` | `CLAUDE.md` | `.claude/skills` | `skills` | `$CLAUDE_CONFIG_DIR` (default `~/.claude`) | unverified | unverified | unverified | 2026-12-13 |
+| `claude` | `CLAUDE.md` | `CLAUDE.md` | `.claude/skills` | `skills` | `$CLAUDE_CONFIG_DIR` (default `~/.claude`) | command at `.claude/settings.json` (`UserPromptSubmit`, json) | unverified | unverified | 2026-12-13 |
 | `codex` | `AGENTS.md` | `AGENTS.md` | `.agents/skills` | `~/.agents/skills` | `$CODEX_HOME` (default `~/.codex`) | unverified | unverified | unverified | 2026-12-13 |
-| `gemini` | `GEMINI.md` | `GEMINI.md` | `.gemini/skills`, `.agents/skills` | `skills` | `~/.gemini` | unverified | unverified | unverified | 2026-12-13 |
+| `gemini` | `GEMINI.md` | `GEMINI.md` | `.gemini/skills`, `.agents/skills` | `skills` | `~/.gemini` | command at `.gemini/settings.json` (`BeforeAgent`, json) | unverified | unverified | 2026-12-13 |
 | `cursor` | `.cursor/rules/rust-super-skills.mdc` | - | `.cursor/skills` | - | unverified | unverified | unverified | unverified | 2026-12-13 |
 | `copilot` | `.github/copilot-instructions.md` | `copilot-instructions.md` | `.github/skills`, `.agents/skills` | `skills` | `$COPILOT_HOME` (default `~/.copilot`) | unverified | unverified | unverified | 2026-12-13 |
 | `zed` | `.rules` | - | `.agents/skills` | - | unverified | unverified | unverified | unverified | 2026-12-13 |
@@ -25,6 +25,7 @@ Where each supported CLI reads instructions, native skills, hooks, MCP configura
 - Docs: https://opencode.ai/docs/
 - Verified: 2026-12-13
 - Hook: plugin at `.opencode/plugins/rust-super-skills/index.js`
+- Hook docs: https://opencode.ai/docs/plugins/
 - MCP: unverified
 - Always-on merge: unverified
 
@@ -38,7 +39,8 @@ Where each supported CLI reads instructions, native skills, hooks, MCP configura
 
 - Docs: https://docs.anthropic.com/en/docs/claude-code
 - Verified: 2026-12-13
-- Hook: unverified
+- Hook: command at `.claude/settings.json` (`UserPromptSubmit`, json)
+- Hook docs: https://docs.anthropic.com/en/docs/claude-code/hooks
 - MCP: unverified
 - Always-on merge: unverified
 
@@ -63,7 +65,8 @@ Where each supported CLI reads instructions, native skills, hooks, MCP configura
 
 - Docs: https://github.com/google-gemini/gemini-cli
 - Verified: 2026-12-13
-- Hook: unverified
+- Hook: command at `.gemini/settings.json` (`BeforeAgent`, json)
+- Hook docs: https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/index.md
 - MCP: unverified
 - Always-on merge: unverified
 

@@ -109,6 +109,11 @@ pub enum Command {
         /// `.rust-super-skills/bin/` so agents can search/route without PATH.
         #[arg(long)]
         with_cli: bool,
+        /// Merge the prompt-hook configuration of each CLI into its settings
+        /// file (opt-in). Only CLIs with a verified hook mechanism are
+        /// touched; the rest are reported as skipped.
+        #[arg(long)]
+        hooks: bool,
         /// Install into each CLI's global config directory ($HOME,
         /// $XDG_CONFIG_HOME, $CLAUDE_CONFIG_DIR, $CODEX_HOME, $COPILOT_HOME).
         /// Targets without a verified global path (Cursor, Zed, Windsurf,

@@ -42,8 +42,9 @@ the release binary (or reuse `--bin`), optionally verify its SHA-256, and run
 ```
 
 Both scripts accept `--target`, `--dest`, `--global`, `--link`,
-`--with-references`, `--with-cli`, `--max-bundle-bytes`, `--force`, `--check`,
-`--bin`, `--sha256` and `--dry-run` (PowerShell: `-Target`, `-Dest`, ...).
+`--with-references`, `--with-cli`, `--hooks`, `--max-bundle-bytes`, `--force`,
+`--check`, `--bin`, `--sha256` and `--dry-run` (PowerShell: `-Target`,
+`-Dest`, ...).
 `RUSTSTACK_BIN` and `RUSTSTACK_SHA256` are the environment equivalents of
 `--bin`/`--sha256`. Nothing is installed globally unless `--global` is passed,
 and the binary is never put on `PATH`; use `--with-cli` to ship it inside the
@@ -126,6 +127,44 @@ asynchronous stream errors are left to the host.
 The routing corpus in `evals/routing-fixtures.json` is shared by the Rust
 router test and the plugin's `node --test` suite, so both sides must agree on
 every winner, tie and abstention.
+
+## Prompt hooks (`--hooks`)
+
+`install --hooks` merges a prompt hook into each CLI's own settings file so the
+agent attaches the router (and at most one domain skill) before answering a
+Rust prompt. It is **opt-in**: a plain `install` never writes hook
+configuration. The hook command is `ruststack hook <agent>`; it fails open and
+never blocks a prompt.
+
+| CLI | Settings file (project) | Settings file (`--global`) | Event |
+|---|---|---|---|
+| Claude Code | `.claude/settings.json` | `~/.claude/settings.json` | `UserPromptSubmit` |
+| Gemini CLI | `.gemini/settings.json` | `~/.gemini/settings.json` | `BeforeAgent` |
+
+Every other target is reported as `[skipped]`: Codex, Copilot, Cursor and the
+remaining CLIs have no hook mechanism this pack verified, and OpenCode already
+gets its hook from the installed plugin. Copilot's `userPromptSubmitted`
+event exists, but command-hook output is dropped by the host, so installing
+it would be a no-op. Nothing is guessed: an unverified CLI keeps its files
+untouched.
+
+The command uses `ruststack` from `PATH`, or the absolute path of the binary
+installed by `--with-cli` (`.rust-super-skills/bin/ruststack`), so the hook
+keeps working from any working directory. Arguments are an argv list quoted
+per platform, never concatenated raw.
+
+Merging never overwrites the file: every user key, unrelated event and
+pre-existing hook group is preserved, and a previous entry of ours is replaced
+instead of duplicated (identified by `ruststack hook <agent>`, whatever binary
+path it used). The JSON is re-serialized when it changes, so formatting is
+normalized but no key is lost. `--check` reports `[missing]` until the entry
+exists and is a no-op afterwards; the manifest records `"hooks": true`, so
+checking without `--hooks` produces a hint instead of a silent pass.
+
+```bash
+ruststack install --target claude,gemini --dest /tmp/agents --hooks
+ruststack install --target claude,gemini --dest /tmp/agents --hooks --check
+```
 
 ## Global install (`--global`)
 

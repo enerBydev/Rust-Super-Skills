@@ -24,7 +24,11 @@
 # `skills.global` that start with `~` are their own root (e.g.
 # `~/.agents/skills` for Codex) and are installed once even when several
 # targets declare them. `merge` adds an always-on key to an existing config
-# file in place, preserving the user's other keys and comments.
+# file in place, preserving the user's other keys and comments. `hook` with
+# `mechanism = "command"` is merged the same way by `install --hooks` (opt-in):
+# `config` is the project settings file, `global_config` its path under the
+# CLI's global root, and the entry is identified by `ruststack hook <agent>`.
+# A `plugin` hook is a file installed by an adapter instead (OpenCode).
 
 schema_version = 1
 
@@ -35,8 +39,9 @@ doc_url = "https://opencode.ai/docs/"
 instructions = { project = "AGENTS.md", global = "AGENTS.md" }
 skills = { status = "verified", project = [".opencode/skills", ".agents/skills"], global = ["skills"] }
 global_root = { status = "verified", env = "XDG_CONFIG_HOME", join = "opencode", default = "~/.config/opencode" }
-# The project-local plugin is the verified prompt hook for OpenCode.
-hook = { status = "verified", mechanism = "plugin", config = ".opencode/plugins/rust-super-skills/index.js" }
+# The project-local plugin is the verified prompt hook for OpenCode; it is
+# installed by the adapter below, so `install --hooks` never duplicates it.
+hook = { status = "verified", mechanism = "plugin", config = ".opencode/plugins/rust-super-skills/index.js", doc_url = "https://opencode.ai/docs/plugins/" }
 mcp = { status = "unverified" }
 adapters = [
   { template = "adapters/AGENTS.md", project = "AGENTS.md", global = "AGENTS.md" },
@@ -51,7 +56,12 @@ doc_url = "https://docs.anthropic.com/en/docs/claude-code"
 instructions = { project = "CLAUDE.md", global = "CLAUDE.md" }
 skills = { status = "verified", project = [".claude/skills"], global = ["skills"] }
 global_root = { status = "verified", env = "CLAUDE_CONFIG_DIR", default = "~/.claude" }
-hook = { status = "unverified" }
+# Claude Code hooks: `.claude/settings.json` (project) or
+# `~/.claude/settings.json` (user), event UserPromptSubmit. The JSON entry is
+# `hooks.UserPromptSubmit[].hooks[] = { type = "command", command = "..." }`;
+# the command reads the payload on stdin and its hookSpecificOutput
+# additionalContext is injected. `install --hooks` merges it in place.
+hook = { status = "verified", mechanism = "command", config = ".claude/settings.json", global_config = "settings.json", format = "json", event = "UserPromptSubmit", agent = "claude", doc_url = "https://docs.anthropic.com/en/docs/claude-code/hooks" }
 mcp = { status = "unverified" }
 adapters = [
   { template = "adapters/CLAUDE.md", project = "CLAUDE.md", global = "CLAUDE.md" },
@@ -68,6 +78,8 @@ instructions = { project = "AGENTS.md", global = "AGENTS.md" }
 # not from .codex/skills.
 skills = { status = "verified", project = [".agents/skills"], global = ["~/.agents/skills"] }
 global_root = { status = "verified", env = "CODEX_HOME", default = "~/.codex" }
+# Neither `.codex/hooks.json` nor a `[hooks]` table in config.toml is
+# confirmed by official Codex documentation in this pack, so nothing is wired.
 hook = { status = "unverified" }
 mcp = { status = "unverified" }
 adapters = [
@@ -81,7 +93,11 @@ doc_url = "https://github.com/google-gemini/gemini-cli"
 instructions = { project = "GEMINI.md", global = "GEMINI.md" }
 skills = { status = "verified", project = [".gemini/skills", ".agents/skills"], global = ["skills"] }
 global_root = { status = "verified", default = "~/.gemini" }
-hook = { status = "unverified" }
+# Gemini CLI hooks: `.gemini/settings.json` (project) or
+# `~/.gemini/settings.json` (user), event BeforeAgent. The JSON entry is
+# `hooks.BeforeAgent[] = { matcher, hooks[] = { name, type, command } }` and
+# hookSpecificOutput.additionalContext is injected.
+hook = { status = "verified", mechanism = "command", config = ".gemini/settings.json", global_config = "settings.json", format = "json", event = "BeforeAgent", agent = "gemini", matcher = "*", name = "rust-super-skills", doc_url = "https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/index.md" }
 mcp = { status = "unverified" }
 adapters = [
   { template = "adapters/GEMINI.md", project = "GEMINI.md", global = "GEMINI.md" },
@@ -96,6 +112,8 @@ skills = { status = "verified", project = [".cursor/skills"] }
 # Cursor User Rules live in the app/account settings; global .mdc files under
 # ~/.cursor/rules are not loaded, so no global root is declared.
 global_root = { status = "unverified" }
+# Cursor hooks were not verified to inject context from a command hook, so
+# `install --hooks` skips this target instead of installing a no-op.
 hook = { status = "unverified" }
 mcp = { status = "unverified" }
 adapters = [
@@ -109,6 +127,9 @@ doc_url = "https://docs.github.com/en/copilot"
 instructions = { project = ".github/copilot-instructions.md", global = "copilot-instructions.md" }
 skills = { status = "verified", project = [".github/skills", ".agents/skills"], global = ["skills"] }
 global_root = { status = "verified", env = "COPILOT_HOME", default = "~/.copilot" }
+# The `userPromptSubmitted` event exists, but the official reference documents
+# that command-hook output is dropped (only SDK/programmatic hooks inject
+# context), so a command hook would be a no-op: skipped.
 hook = { status = "unverified" }
 mcp = { status = "unverified" }
 adapters = [
