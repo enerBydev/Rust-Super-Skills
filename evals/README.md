@@ -42,8 +42,11 @@ strongest first:
 Evidence is read only from structural sources: a JSON tool-call event in the
 agent trace before the answer's `## Routing` marker (a tool-event marker, a
 `skill`/`get_skill`/`route_and_load` tool name and the id in its argument
-payload) or the sentinel file. Text-output CLIs emit no JSON events, so they
-cannot evidence attach/mcp without a sentinel. Free text from the
+payload) or the sentinel file. With `jq` installed the trace line is parsed as
+JSON, so Codex-style string-encoded arguments are decoded and ids are matched
+as whole tokens (`rust-webassembly` does not evidence `rust-web`); without
+`jq` only flat object arguments are read. Text-output CLIs emit no JSON
+events, so they cannot evidence attach/mcp without a sentinel. Free text from the
 model - "I loaded rust-async", `[skill] rust-async`, "I will NOT call
 `get_skill`" - never counts, even when it sits inside a JSON text event. The
 sentinel is a plain-text file with one record per line:

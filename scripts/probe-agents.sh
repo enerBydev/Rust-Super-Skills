@@ -793,18 +793,35 @@ trace_text() {
 }
 
 # The argument payload of a tool-call event (input/arguments), so ids are only
-# credited from arguments and never from error or text fields. Handles both
-# object arguments and the JSON-encoded string form used by Codex.
+# credited from arguments and never from error or text fields. With jq the
+# line is parsed as JSON and string-encoded arguments (Codex) are decoded with
+# fromjson; a payload that does not decode contributes no evidence. Without
+# jq only a flat object form is read and string-encoded arguments are
+# deliberately not evidenced.
 json_args_slice() {
-    local line=$1 slice
-    slice=$(printf '%s\n' "$line" |
-        sed -E -n 's/.*"(input|arguments)"[[:space:]]*:[[:space:]]*\{([^}]*)\}.*/\2/p')
-    if [ -n "$slice" ]; then
-        printf '%s' "$slice"
+    local line=$1 slice rest
+    if command -v jq >/dev/null 2>&1; then
+        printf '%s\n' "$line" | jq -r '
+            (.input // .arguments) as $a
+            | (if ($a | type) == "string" then (try ($a | fromjson) catch null) else $a end)
+            | if . == null then empty
+              elif type == "object" then [to_entries[] | "\(.key)=\(.value | tostring)"] | join(" ")
+              else tostring end
+        ' 2>/dev/null || true
         return 0
     fi
-    printf '%s\n' "$line" |
-        sed -E -n 's/.*"(input|arguments)"[[:space:]]*:[[:space:]]*"(.*)/\2/p'
+    # Conservative fallback (no jq): first input/arguments key, flat object
+    # only. Nested objects may be missed and string-encoded arguments are not
+    # evidenced, but nothing after the closing brace can leak in.
+    rest=${line#*\"input\"}
+    if [ "$rest" = "$line" ]; then
+        rest=${line#*\"arguments\"}
+    fi
+    if [ "$rest" != "$line" ]; then
+        slice=$(printf '%s\n' "$rest" |
+            sed -E -n 's/^[[:space:]]*:[[:space:]]*\{([^}]*)\}.*/\1/p')
+        printf '%s' "$slice"
+    fi
 }
 
 # Whether a structured tool-call event in the trace evidences attach/mcp for
@@ -842,11 +859,17 @@ trace_has() {
         args=$(json_args_slice "$line")
         [ -n "$args" ] || continue
         args_lc=$(printf '%s' "$args" | tr '[:upper:]' '[:lower:]')
-        case "$args_lc" in
-            *"$id_lc"*) return 0 ;;
-        esac
+        if id_in_text "$args_lc" "$id_lc"; then
+            return 0
+        fi
     done < <(trace_text "$transcript")
     return 1
+}
+
+# Exact token match: "rust-webassembly" must not evidence "rust-web".
+id_in_text() {
+    local text=$1 id=$2
+    printf '%s\n' "$text" | tr -cs '[:alnum:]_-' '\n' | grep -qx -F -e "$id"
 }
 
 attach_evidenced() {
@@ -1819,6 +1842,26 @@ EOF
 ## Routing
 rust-async explained.
 EOF
+    cat >"$tmp/r2b.md" <<'EOF'
+{"type":"function_call","name":"get_skill","arguments":"{\"skill\":\"rust-web\"}","error":"skill rust-async not found"}
+## Routing
+rust-async.
+EOF
+    cat >"$tmp/r2b-ok.md" <<'EOF'
+{"type":"function_call","name":"get_skill","arguments":"{\"skill\":\"rust-async\"}"}
+## Routing
+rust-async.
+EOF
+    cat >"$tmp/boundary.md" <<'EOF'
+{"type":"tool_use","name":"Skill","input":{"command":"rust-webassembly"}}
+## Routing
+rust-web.
+EOF
+    cat >"$tmp/boundary-ok.md" <<'EOF'
+{"type":"tool_use","name":"Skill","input":{"command":"rust-web"}}
+## Routing
+rust-web.
+EOF
 
     check_score "mention only is not success" 1 "$tmp/mention.md" "$tmp/sandbox" "rust-async, tokio" ""
     check_score "mention without a rule is not success" 1 "$tmp/mention.md" "$tmp/no-rules" "rust-async, tokio" ""
@@ -1827,6 +1870,26 @@ EOF
     check_score "json text event is not a tool call" 1 "$tmp/deceptive-json.md" "$tmp/sandbox" "rust-async, tokio" ""
     check_score "tool-call inside the answer is not evidence" 1 "$tmp/r1.md" "$tmp/sandbox" "rust-async" ""
     check_score "error text is not a tool argument" 1 "$tmp/r2.md" "$tmp/sandbox" "rust-async" ""
+    check_score "string-encoded arguments do not leak later fields" 1 "$tmp/r2b.md" "$tmp/sandbox" "rust-async" ""
+    check_score "string-encoded arguments are decoded" 0 "$tmp/r2b-ok.md" "$tmp/sandbox" "rust-async" ""
+    check_score "id substring is not a token match" 1 "$tmp/boundary.md" "$tmp/sandbox" "rust-web" ""
+    check_score "exact id token matches" 0 "$tmp/boundary-ok.md" "$tmp/sandbox" "rust-web" ""
+    if command -v jq >/dev/null 2>&1; then
+        cat >"$tmp/nested.md" <<'EOF'
+{"type":"tool_use","name":"Skill","input":{"opts":{"deep":1},"command":"rust-async"}}
+## Routing
+rust-async and tokio.
+EOF
+        check_score "nested object before the id (jq)" 0 "$tmp/nested.md" "$tmp/sandbox" "rust-async, tokio" ""
+        cat >"$tmp/two-args.md" <<'EOF'
+{"type":"tool_use","name":"Skill","input":{"command":"rust-web"},"arguments":{"skill":"rust-async"}}
+## Routing
+rust-async and tokio.
+EOF
+        check_score "the first argument payload wins (jq)" 1 "$tmp/two-args.md" "$tmp/sandbox" "rust-async, tokio" ""
+    else
+        printf 'selftest skip: jq not available for the JSON argument tests\n'
+    fi
     check_score "skill tool attach passes" 0 "$tmp/attach.md" "$tmp/sandbox" "rust-async, tokio" "rust-web"
     check_score "mcp get_skill passes" 0 "$tmp/mcp.md" "$tmp/sandbox" "rust-async, tokio" ""
     check_score "forbidden term in the answer fails" 1 "$tmp/attach.md" "$tmp/sandbox" "rust-async" "rust-async"
