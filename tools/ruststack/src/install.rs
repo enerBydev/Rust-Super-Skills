@@ -3307,10 +3307,17 @@ mod tests {
         assert_eq!(home_from(None), None);
         assert_eq!(home_from(Some(OsString::from(""))), None);
         assert_eq!(home_from(Some(OsString::from("relative-home"))), None);
-        assert_eq!(
-            home_from(Some(OsString::from("/home/demo"))),
-            Some(PathBuf::from("/home/demo"))
-        );
+        // A POSIX path is not absolute on Windows (no drive prefix), so the
+        // accepted fixture must be native to the platform under test.
+        let home = if cfg!(windows) {
+            PathBuf::from(r"C:\Users\demo")
+        } else {
+            PathBuf::from("/home/demo")
+        };
+        assert_eq!(home_from(Some(home.clone().into_os_string())), Some(home));
+        // Rooted without a drive is still not absolute on Windows.
+        #[cfg(windows)]
+        assert_eq!(home_from(Some(OsString::from(r"\home\demo"))), None);
     }
 
     // D6: an unwritable merge config aborts before any other file is written.
@@ -3505,6 +3512,16 @@ mod tests {
             .collect()
     }
 
+    /// Normalize a hook path for cross-platform comparison: forward slashes
+    /// and no executable suffix, so a POSIX fixture matches the binary
+    /// installed on Windows (`...\bin\ruststack.exe`).
+    fn normalized_hook_path(path: &Path) -> String {
+        let text = path.to_string_lossy().replace('\\', "/");
+        text.strip_suffix(".exe")
+            .unwrap_or(text.as_str())
+            .to_string()
+    }
+
     #[test]
     fn hooks_merge_preserves_user_settings_and_is_idempotent() {
         for (target, config, event) in [
@@ -3563,18 +3580,20 @@ mod tests {
                     );
                 }
             }
-            // Our entry is appended once, after the user's groups.
+            // Our entry is appended once, after the user's groups. Identity
+            // is checked with the production rule, which normalizes the
+            // binary name (Windows uses `ruststack.exe` and backslashes).
             let commands = hook_commands(&after, event);
             assert_eq!(
                 commands
                     .iter()
-                    .filter(|command| command.contains("ruststack hook"))
+                    .filter(|command| is_our_hook(command, target.label()))
                     .count(),
                 1,
                 "{target:?}: {commands:?}"
             );
             assert!(
-                commands.last().unwrap().contains("ruststack hook"),
+                is_our_hook(commands.last().unwrap(), target.label()),
                 "{target:?}: {commands:?}"
             );
 
@@ -3623,16 +3642,32 @@ mod tests {
         let words = shell_words(&commands[0]);
         assert_eq!(&words[1..3], ["hook", "claude"]);
         assert_eq!(words[3], "--skills-root");
+        // Windows installs `ruststack.exe` and uses backslash separators:
+        // normalize both sides before comparing with the POSIX fixture.
         assert_eq!(
-            Path::new(&words[0]),
-            dest.path().join(".rust-super-skills/bin/ruststack")
+            normalized_hook_path(Path::new(&words[0])),
+            normalized_hook_path(&dest.path().join(cli_bin_path()))
         );
         assert_eq!(
-            Path::new(&words[4]),
-            dest.path().join(".rust-super-skills/skills")
+            normalized_hook_path(Path::new(&words[4])),
+            normalized_hook_path(&dest.path().join(".rust-super-skills/skills"))
         );
         assert!(Path::new(&words[0]).is_absolute());
         assert!(Path::new(&words[4]).is_absolute());
+    }
+
+    #[test]
+    fn hook_path_normalization_is_cross_platform() {
+        let installed = Path::new(r"C:\tmp\agents\.rust-super-skills\bin\ruststack.exe");
+        let fixture = Path::new("C:/tmp/agents/.rust-super-skills/bin/ruststack");
+        assert_eq!(
+            normalized_hook_path(installed),
+            normalized_hook_path(fixture)
+        );
+        assert_eq!(
+            normalized_hook_path(Path::new(r"C:\tmp\agents\.rust-super-skills\skills")),
+            "C:/tmp/agents/.rust-super-skills/skills"
+        );
     }
 
     #[test]
