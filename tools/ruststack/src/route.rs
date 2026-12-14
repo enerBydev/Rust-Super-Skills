@@ -31,7 +31,7 @@ pub struct RouteReport {
 /// here. Use [`run_paths`] when the caller supplies the documents explicitly,
 /// including a router: that variant also applies the router's `related` list.
 pub fn run(project: &Project, query: &str, limit: usize) -> Result<RouteReport> {
-    Ok(rank(skill_documents(project)?, query, limit))
+    Ok(rank(skill_documents(project)?, None, query, limit))
 }
 
 /// Route a query over explicit `SKILL.md` paths.
@@ -40,13 +40,25 @@ pub fn run(project: &Project, query: &str, limit: usize) -> Result<RouteReport> 
 /// OpenCode plugin, for example) use this entry point: it performs no project
 /// discovery and writes nothing, so it is safe to spawn per prompt.
 pub fn run_paths(paths: &[PathBuf], query: &str, limit: usize) -> RouteReport {
+    run_paths_for(paths, None, query, limit)
+}
+
+/// Like [`run_paths`], but `router` names the authoritative router when
+/// several packs are installed side by side. Only that router's `related`
+/// list restricts the domains, and the other router documents are ignored.
+pub fn run_paths_for(
+    paths: &[PathBuf],
+    router: Option<&str>,
+    query: &str,
+    limit: usize,
+) -> RouteReport {
     let mut documents = BTreeMap::new();
     for path in paths {
         if let Some((name, metadata)) = read_document(path) {
             documents.insert(name, metadata);
         }
     }
-    rank(documents.into_iter().collect(), query, limit)
+    rank(documents.into_iter().collect(), router, query, limit)
 }
 
 /// Read one skill document, naming it from its frontmatter `name` (falling
@@ -74,12 +86,22 @@ fn read_document(path: &Path) -> Option<(String, Frontmatter)> {
 /// catalog. Candidate order is score descending, then skill name ascending,
 /// which lets consumers treat the first domain as the winner and equal scores
 /// as a tie.
-fn rank(documents: Vec<(String, Frontmatter)>, query: &str, limit: usize) -> RouteReport {
+fn rank(
+    documents: Vec<(String, Frontmatter)>,
+    preferred_router: Option<&str>,
+    query: &str,
+    limit: usize,
+) -> RouteReport {
     let query = query.to_lowercase();
-    let related = router_related(&documents);
+    let router = authoritative_router(&documents, preferred_router);
+    let related = router.and_then(|router| related_of(&documents, router));
     let mut candidates = Vec::new();
     for (name, metadata) in &documents {
         let is_router = metadata.str("domain") == Some("router");
+        // A foreign router must not compete with (or filter) this pack.
+        if is_router && Some(name.as_str()) != router {
+            continue;
+        }
         if let Some(related) = &related
             && !is_router
             && !related.iter().any(|id| id == name)
@@ -116,13 +138,32 @@ fn rank(documents: Vec<(String, Frontmatter)>, query: &str, limit: usize) -> Rou
     RouteReport { query, candidates }
 }
 
-/// Domains declared by the router document, if one is present.
-fn router_related(documents: &[(String, Frontmatter)]) -> Option<Vec<String>> {
-    documents.iter().find_map(|(_, metadata)| {
-        (metadata.str("domain") == Some("router"))
-            .then(|| metadata.list("related").to_vec())
-            .filter(|related| !related.is_empty())
-    })
+/// The router that owns this routing decision: the preferred id when it is
+/// a router document, otherwise the first router found.
+fn authoritative_router<'a>(
+    documents: &'a [(String, Frontmatter)],
+    preferred: Option<&str>,
+) -> Option<&'a str> {
+    let is_router = |metadata: &Frontmatter| metadata.str("domain") == Some("router");
+    if let Some(preferred) = preferred {
+        return documents
+            .iter()
+            .find(|(name, metadata)| name == preferred && is_router(metadata))
+            .map(|(name, _)| name.as_str());
+    }
+    documents
+        .iter()
+        .find(|(_, metadata)| is_router(metadata))
+        .map(|(name, _)| name.as_str())
+}
+
+/// Domains declared by the authoritative router, if any.
+fn related_of(documents: &[(String, Frontmatter)], router: &str) -> Option<Vec<String>> {
+    documents
+        .iter()
+        .find(|(name, _)| name == router)
+        .map(|(_, metadata)| metadata.list("related").to_vec())
+        .filter(|related| !related.is_empty())
 }
 
 /// Match a trigger against the query on word boundaries, tolerating a common
@@ -361,6 +402,44 @@ mod tests {
             .map(|candidate| candidate.skill.as_str())
             .collect();
         assert_eq!(skills, ["a", "rust-super-skills"]);
+    }
+
+    #[test]
+    fn run_paths_prefers_the_declared_router_over_a_foreign_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |relative: &str, content: &str| {
+            let path = dir.path().join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, content).unwrap();
+            path
+        };
+        // Two packs co-located in the same skills/ directory.
+        let paths = vec![
+            write(
+                "skills/rust-super-skills/SKILL.md",
+                "---\nname: rust-super-skills\ndomain: router\ntriggers: [rust]\nrelated: [rust-web]\n---\n",
+            ),
+            write(
+                "skills/aaa-router/SKILL.md",
+                "---\nname: aaa-router\ndomain: router\ntriggers: [rust]\nrelated: [aaa-domain]\n---\n",
+            ),
+            write(
+                "skills/rust-web/SKILL.md",
+                "---\nname: rust-web\ntriggers: [widget]\n---\n",
+            ),
+            write(
+                "skills/aaa-domain/SKILL.md",
+                "---\nname: aaa-domain\ntriggers: [widget]\n---\n",
+            ),
+        ];
+
+        let report = run_paths_for(&paths, Some("rust-super-skills"), "rust widget", 0);
+        let skills: Vec<&str> = report
+            .candidates
+            .iter()
+            .map(|candidate| candidate.skill.as_str())
+            .collect();
+        assert_eq!(skills, ["rust-super-skills", "rust-web"]);
     }
 
     /// Shared parity corpus with the OpenCode plugin (see

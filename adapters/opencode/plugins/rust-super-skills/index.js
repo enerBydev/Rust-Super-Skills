@@ -3,6 +3,8 @@ import { Plugin } from "@opencode/plugin"
 const ROUTER_ID = "rust-super-skills"
 const ROUTE_TIMEOUT_MS = 1500
 const ROUTE_KILL_GRACE_MS = 250
+// A legacy CLI without --stdin is only retried when the prompt is small.
+const ARG_FALLBACK_LIMIT = 32 * 1024
 const BIN_RELATIVE = ".rust-super-skills/bin"
 const TIMEOUT = Symbol("route timeout")
 // Coarse Rust signal, used only when `ruststack route` cannot answer.
@@ -92,25 +94,46 @@ async function terminate(proc) {
   await Promise.race([exited, finalGrace])
 }
 
-// Ask the Rust router for the decision. Returns null on any failure so the
-// caller can fail open; this adapter owns no matching rules of its own.
-async function routeQuery(paths, query) {
-  const binary = await findRuststack(paths)
-  if (!binary) return null
-  const args = [binary, "route", "--json", "--limit", "0", "--stdin"]
+let warnedAboutCli = false
+
+function warnCliRejectedStdin() {
+  if (warnedAboutCli) return
+  warnedAboutCli = true
+  try {
+    console.warn(
+      "rust-super-skills: ruststack rejected --stdin; retrying the positional route (update the CLI)",
+    )
+  } catch {
+    // Sandboxed hosts may not provide a console.
+  }
+}
+
+// One route invocation: { code, output }, TIMEOUT when the deadline won, or
+// null when the process could not be spawned or read.
+async function routeOnce(binary, paths, query, { stdin, router }) {
+  const args = [binary, "route", "--json", "--limit", "0"]
+  if (stdin) args.push("--stdin")
+  if (router) args.push("--router", router)
   for (const path of paths) args.push("--skill", path)
+  if (!stdin) args.push("--", query)
   let proc
   try {
-    proc = Bun.spawn(args, { stdin: "pipe", stdout: "pipe", stderr: "ignore" })
+    proc = Bun.spawn(args, {
+      stdin: stdin ? "pipe" : "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+    })
   } catch {
     return null
   }
-  try {
-    proc.stdin?.write(query)
-    proc.stdin?.end()
-  } catch {
-    await terminate(proc)
-    return null
+  if (stdin) {
+    try {
+      proc.stdin?.write(query)
+      proc.stdin?.end()
+    } catch {
+      await terminate(proc)
+      return null
+    }
   }
 
   let timer
@@ -150,17 +173,35 @@ async function routeQuery(paths, query) {
       } catch {
         // The stream is already closed.
       }
-      return null
+      return TIMEOUT
     }
-    if (!outcome || outcome.code !== 0) return null
-    try {
-      const report = JSON.parse(outcome.output)
-      return Array.isArray(report?.candidates) ? report : null
-    } catch {
-      return null
-    }
+    return outcome
   } finally {
     clearTimeout(timer)
+  }
+}
+
+// Ask the Rust router for the decision. Returns null on any failure so the
+// caller can fail open; this adapter owns no matching rules of its own.
+async function routeQuery(paths, query, router) {
+  const binary = await findRuststack(paths)
+  if (!binary) return null
+  let outcome = await routeOnce(binary, paths, query, { stdin: true, router })
+  if (outcome === TIMEOUT || outcome === null) return null
+  if (outcome.code === 2) {
+    // Legacy CLI without --stdin/--router: retry the positional form when the
+    // prompt fits comfortably in argv, and say so instead of degrading
+    // silently.
+    warnCliRejectedStdin()
+    if (query.length > ARG_FALLBACK_LIMIT) return null
+    outcome = await routeOnce(binary, paths, query, { stdin: false, router: null })
+  }
+  if (!outcome || outcome === TIMEOUT || outcome.code !== 0) return null
+  try {
+    const report = JSON.parse(outcome.output)
+    return Array.isArray(report?.candidates) ? report : null
+  } catch {
+    return null
   }
 }
 
@@ -225,7 +266,7 @@ export default Plugin.define({
           const routerPath =
             typeof router.path === "string" && router.path.length > 0
           if (routerPath) {
-            const report = await routeQuery(paths, text)
+            const report = await routeQuery(paths, text, router.id)
             if (report) {
               attachments = attachmentsFor(report, selected, catalogIds)
               // A valid report without the router can mean broken router

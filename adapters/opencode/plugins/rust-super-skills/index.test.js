@@ -32,6 +32,7 @@ async function prompt(text, options = {}) {
     skills,
     timers = { setTimeout, clearTimeout },
     existsPaths = new Set(),
+    warn = () => {},
   } = options
 
   const spawned = []
@@ -39,6 +40,7 @@ async function prompt(text, options = {}) {
     Plugin: { define: (definition) => definition },
     Response,
     TextDecoder,
+    console: { warn },
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
     process: { platform: "linux" },
@@ -287,6 +289,8 @@ test("routes only skills from the router's pack", async () => {
     `${packA}/domain-a/SKILL.md`,
     `${packA}/rust-super-skills/SKILL.md`,
   ])
+  const args = result.spawned[0].args
+  assert.equal(args[args.indexOf("--router") + 1], "rust-super-skills")
 })
 
 test("fails open when ruststack errors", async () => {
@@ -309,6 +313,45 @@ test("fails open when ruststack errors", async () => {
     route: () => new Error("spawn failed"),
   })
   assert.deepEqual(ids(nonRust), [])
+})
+
+test("retries the positional form when the CLI rejects --stdin", async () => {
+  const calls = []
+  const warnings = []
+  const result = await prompt("Rust tokio", {
+    warn: (message) => warnings.push(message),
+    route: (args) => {
+      calls.push(args)
+      if (args.includes("--stdin")) {
+        return { stdout: "", exited: Promise.resolve(2), kill() {} }
+      }
+      return report([
+        candidate("rust-super-skills", 1),
+        candidate("domain-a", 2),
+      ])
+    },
+  })
+  assert.deepEqual(ids(result), ["rust-super-skills", "domain-a"])
+  assert.equal(calls.length, 2)
+  assert.ok(calls[0].includes("--stdin"))
+  assert.ok(calls[1].includes("Rust tokio"))
+  assert.ok(!calls[1].includes("--stdin"))
+  assert.ok(!calls[1].includes("--router"))
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /rejected --stdin/)
+})
+
+test("does not retry the positional form for oversized prompts", async () => {
+  const calls = []
+  const big = "Rust tokio " + "x".repeat(40 * 1024)
+  const result = await prompt(big, {
+    route: (args) => {
+      calls.push(args)
+      return { stdout: "", exited: Promise.resolve(2), kill() {} }
+    },
+  })
+  assert.equal(calls.length, 1)
+  assert.deepEqual(ids(result), ["rust-super-skills"])
 })
 
 test("fails open when no ruststack binary is available", async () => {

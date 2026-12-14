@@ -95,10 +95,13 @@ All notable changes to this project are documented here. The format follows
   weights and generic-word filtering in JavaScript. Prompts no longer appear in
   argv; the positional form is still bounded by the OS argument limit
   (roughly 128 KiB per argument on Linux, a 32 KiB command line on Windows).
-  The Rust router honors the router's `related` list when one is present, and
-  `route --skill <SKILL.md>` ranks explicit installed files without
-  discovering a pack on disk; `--root` is ignored in that mode, while without
-  `--skill` only the `skills/` tree (not the root router) is ranked.
+  The Rust router honors the router's `related` list, and `--router <id>`
+  disambiguates when several packs share one `skills/` directory (foreign
+  routers are ignored). `route --skill <SKILL.md>` ranks explicit installed
+  files without discovering a pack on disk; `--root` is ignored in that mode,
+  while without `--skill` only the `skills/` tree (not the root router) is
+  ranked. A CLI that rejects `--stdin` triggers a warned positional retry for
+  prompts under 32 KiB.
 - `search` and `scan` avoid the per-line allocations that dominated large
   knowledge snapshots: `search` keeps lines as slices of the file, borrows
   already-lowercase tokens and skips the ASCII fast path for multiline

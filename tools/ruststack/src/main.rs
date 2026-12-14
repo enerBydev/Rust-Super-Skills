@@ -45,12 +45,13 @@ fn execute(cli: Cli) -> Result<u8> {
         query,
         limit,
         skill,
+        router,
         stdin,
     } = &cli.command
         && !skill.is_empty()
     {
         let query = route_query(query, *stdin)?;
-        let report = route::run_paths(skill, &query, *limit);
+        let report = route::run_paths_for(skill, router.as_deref(), &query, *limit);
         if cli.json {
             emit_json(&report)?;
         } else {

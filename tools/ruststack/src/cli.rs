@@ -235,6 +235,10 @@ pub enum Command {
         /// Repeatable; adapters that only know installed skill paths use it.
         #[arg(long = "skill", value_name = "SKILL.md")]
         skill: Vec<PathBuf>,
+        /// With --skill, the skill id of the authoritative router when
+        /// several packs share a skills/ directory.
+        #[arg(long, value_name = "SKILL")]
+        router: Option<String>,
         /// Read the query from stdin instead of the command line, so long
         /// prompts stay out of argv (and out of `ps`).
         #[arg(long)]
