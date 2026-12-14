@@ -1734,7 +1734,10 @@ fn install_hooks_merges_settings_and_check_is_idempotent() {
         command.contains("ruststack hook claude --skills-root "),
         "{command}"
     );
-    assert!(command.ends_with(".rust-super-skills/skills"), "{command}");
+    assert!(
+        command.replace('\\', "/").ends_with(".rust-super-skills/skills"),
+        "{command}"
+    );
 
     let gemini: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(dest.path().join(".gemini/settings.json")).unwrap(),
