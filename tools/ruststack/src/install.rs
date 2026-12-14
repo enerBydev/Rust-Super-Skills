@@ -281,10 +281,13 @@ impl GlobalEnv {
     }
 }
 
-/// An empty HOME/USERPROFILE is not a root: it would resolve every global
-/// path against the current directory.
+/// An empty or relative HOME/USERPROFILE is not a root: it would resolve
+/// every global path against the current directory.
 fn home_from(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
-    value.filter(|value| !value.is_empty()).map(PathBuf::from)
+    value
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }
 
 #[cfg(windows)]
@@ -1348,6 +1351,9 @@ fn parse_read(lines: &[String], key: &str) -> Result<ReadSection> {
     }
     if value_part.starts_with('[') {
         let flow = parse_flow(lines, key_line)?;
+        for item in &flow.items {
+            validate_item(key, item)?;
+        }
         return Ok(ReadSection {
             key_line,
             comment,
@@ -1355,6 +1361,7 @@ fn parse_read(lines: &[String], key: &str) -> Result<ReadSection> {
         });
     }
     if !value_part.is_empty() {
+        validate_item(key, value_part)?;
         return Ok(ReadSection {
             key_line,
             comment,
@@ -1380,6 +1387,15 @@ fn parse_read(lines: &[String], key: &str) -> Result<ReadSection> {
     let first_line = &lines[first];
     let first_trimmed = first_line.trim_start();
     if !(first_trimmed.starts_with("- ") || first_trimmed == "-") {
+        // A non-indented sibling key means `read` is null: `read:` followed
+        // by `model: x` must not be mistaken for a mapping under read.
+        if first_line.len() == first_trimmed.len() {
+            return Ok(ReadSection {
+                key_line,
+                comment,
+                kind: ReadKind::Empty,
+            });
+        }
         if first_trimmed.contains(':') {
             bail!("`{key}` is a YAML mapping, which the merge does not support; edit it by hand");
         }
@@ -1401,10 +1417,13 @@ fn parse_read(lines: &[String], key: &str) -> Result<ReadSection> {
             break;
         }
         if line_indent > indent {
-            // Content of the previous item (nested mapping or scalar).
-            continue;
+            bail!(
+                "`{key}` item at line {} has nested content, which the merge does not support; edit it by hand",
+                index + 1
+            );
         }
         if let Some(item) = trimmed.strip_prefix("- ") {
+            validate_item(key, item)?;
             items.push(item.to_string());
             last_item = Some(index);
         } else if trimmed == "-" {
@@ -1527,6 +1546,54 @@ fn split_flow_items(inner: &str) -> Result<Vec<String>> {
     Ok(items)
 }
 
+/// Only plain scalars are supported as `read` items: anything that would
+/// change the YAML shape (mapping, block scalar, anchor, nested collection)
+/// is rejected before a merge touches the file.
+fn validate_item(key: &str, item: &str) -> Result<()> {
+    let item = item.trim();
+    if item.is_empty() {
+        return Ok(());
+    }
+    let first = item.chars().next().unwrap_or_default();
+    if matches!(first, '&' | '!' | '*' | '|' | '>' | '[' | '{')
+        || item == "-"
+        || item.starts_with("- ")
+    {
+        bail!(
+            "`{key}` contains a non-scalar item `{item}`, which the merge does not support; edit it by hand"
+        );
+    }
+    if is_mapping(item) {
+        bail!(
+            "`{key}` contains a mapping item `{item}`, which the merge does not support; edit it by hand"
+        );
+    }
+    Ok(())
+}
+
+/// A top-level `:` (outside quotes and nested collections) followed by
+/// whitespace or the end of the line: the item is a YAML mapping.
+fn is_mapping(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut quote = None;
+    let mut depth = 0usize;
+    for (index, character) in chars.iter().copied().enumerate() {
+        match (quote, character) {
+            (None, '"' | '\'') => quote = Some(character),
+            (Some(open), close) if open == close => quote = None,
+            (None, '[' | '{') => depth += 1,
+            (None, ']' | '}') => depth = depth.saturating_sub(1),
+            (None, ':') if depth == 0 => {
+                let next = chars.get(index + 1).copied();
+                if next.is_none() || next.is_some_and(char::is_whitespace) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
 fn yaml_scalar_eq(raw: &str, value: &str) -> bool {
     let (raw, _) = split_inline_comment(raw.trim());
     let raw = raw.trim();
@@ -2784,6 +2851,7 @@ mod tests {
         use std::ffi::OsString;
         assert_eq!(home_from(None), None);
         assert_eq!(home_from(Some(OsString::from(""))), None);
+        assert_eq!(home_from(Some(OsString::from("relative-home"))), None);
         assert_eq!(
             home_from(Some(OsString::from("/home/demo"))),
             Some(PathBuf::from("/home/demo"))
@@ -2813,6 +2881,75 @@ mod tests {
         fs::set_permissions(&config, fs::Permissions::from_mode(0o644)).unwrap();
     }
 
+    // R1: `read:` followed by a sibling key is a null value, not a mapping.
+    #[test]
+    fn merge_handles_a_null_read_before_another_key() {
+        for (input, expected) in [
+            (
+                "read:\nmodel: gpt-5\n",
+                "read:\n  - CONVENTIONS.md\nmodel: gpt-5\n",
+            ),
+            (
+                "read: # note\nmodel: gpt-5\n",
+                "read: # note\n  - CONVENTIONS.md\nmodel: gpt-5\n",
+            ),
+            (
+                "read:\n\nmodel: gpt-5\n",
+                "read:\n  - CONVENTIONS.md\n\nmodel: gpt-5\n",
+            ),
+            (
+                "read:\n# docs\nmodel: gpt-5\n",
+                "read:\n  - CONVENTIONS.md\n# docs\nmodel: gpt-5\n",
+            ),
+        ] {
+            let merged = merge_yaml_key(Some(input), "read", "CONVENTIONS.md").unwrap();
+            assert_eq!(merged, expected);
+            assert_eq!(
+                merge_yaml_key(Some(&merged), "read", "CONVENTIONS.md").unwrap(),
+                merged
+            );
+        }
+    }
+
+    // R2: non-scalar items are rejected before writing, never silently kept.
+    #[test]
+    fn merge_rejects_non_scalar_items() {
+        for (input, expected) in [
+            ("read:\n  - name: b\n    path: c\n", "mapping item"),
+            ("read:\n  - nested:\n      a: b\n", "mapping item"),
+            ("read:\n  - |\n    content\n", "non-scalar item"),
+            ("read:\n  - &x a.md\n", "non-scalar item"),
+            ("read:\n  - [a, b]\n", "non-scalar item"),
+            ("read: [a, {b: c}]\n", "non-scalar item"),
+        ] {
+            let err = merge_yaml_key(Some(input), "read", "CONVENTIONS.md")
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(expected), "{input:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn install_rejects_a_mapping_item_before_writing() {
+        let fixture = project_with_sources(Vec::new());
+        let dest = tempfile::tempdir().unwrap();
+        let config = dest.path().join(".aider.conf.yml");
+        fs::write(&config, "read:\n  - name: b\n    path: c\n").unwrap();
+        let mut opts = options(vec![Target::Aider], false, false);
+        opts.dest = dest.path().to_path_buf();
+
+        let err = install(&fixture.project, &opts).unwrap_err().to_string();
+        assert!(err.contains("mapping item"), "{err}");
+        assert_eq!(
+            fs::read_dir(dest.path()).unwrap().count(),
+            1,
+            "nothing else may be written before the merge fails"
+        );
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "read:\n  - name: b\n    path: c\n"
+        );
+    }
     // D8: an empty/blank config gets no leading blank line.
     #[test]
     fn merge_into_an_empty_file_has_no_leading_blank_line() {
