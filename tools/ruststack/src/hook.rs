@@ -4,8 +4,7 @@
 //! routes it with the same deterministic decision as `ruststack route`
 //! (router plus at most one domain) and writes the host-specific attachment
 //! on stdout. It is fail-open: any error means exit 0 with no output, and it
-//! never touches the network, a shell or the filesystem beyond reading the
-//! pack and appending the activation log.
+//! never touches the network or a shell. Its only write is the activation log.
 //!
 //! Output formats, verified against the vendors' hook references:
 //!
@@ -17,19 +16,40 @@
 //! | `copilot` | `userPromptSubmitted` | `{"additionalContext":"..."}` |
 //! | `opencode` | plugin `prompt` event | `{"skills":[{"id":"..."}]}` |
 //!
-//! Two honest caveats:
+//! ## Bounds and failure modes
+//!
+//! - One 1.5 s deadline covers reading stdin, routing and the final stdout
+//!   write. A host that never drains the pipe cannot hang the prompt: the
+//!   write runs on the bounded worker and the process exits at the deadline.
+//! - stdin is capped at [`MAX_PAYLOAD`] bytes (1 MiB). A larger payload is
+//!   rejected whole instead of being parsed half-read, so `yes | hook` cannot
+//!   grow memory without bound.
+//! - Skill documents are canonicalized and must live under the pack root:
+//!   a `skills/evil -> /outside` symlink is ignored. The activation log is
+//!   opened only when neither it nor its directory is a symlink escaping the
+//!   pack.
+//! - The activation log rotates at 64 KiB, keeping the last 200 records, so
+//!   it cannot grow without bound.
+//!
+//! ## Routing rule and honest caveats
+//!
+//! The router is the entry point: a Rust-looking prompt always attaches it,
+//! even when its metadata is broken (the file at the pack root is the
+//! fallback), and a domain is attached only when it wins outright. A prompt
+//! that matches a domain trigger but carries no Rust signal attaches nothing,
+//! because the domain must never arrive without the router.
 //!
 //! - **Copilot**: the official hook reference documents `modifiedPrompt` for
 //!   `userPromptSubmitted` and says command-hook output is dropped; only
-//!   SDK/programmatic hooks honour `additionalContext`. The generic
-//!   `additionalContext` field is emitted because it is the documented SDK
-//!   field and some CLI versions inject it, but a Copilot CLI may ignore it.
+//!   SDK/programmatic hooks honour `additionalContext`. The generic field is
+//!   emitted because it is the documented SDK field and some CLI versions
+//!   inject it, but a Copilot CLI may ignore it.
 //! - **OpenCode**: hooks are JavaScript plugins, not stdin processes, so the
 //!   `prompt.text` payload mirrors the plugin event rather than a wire
 //!   contract. The output is only the skill ids, as the host decides what to
 //!   load.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -46,12 +66,16 @@ use crate::route::{self, RouteCandidate, RouteReport};
 pub const ROUTER_ID: &str = "rust-super-skills";
 /// The router's two-skill rule: one router plus at most one domain.
 pub const MAX_SKILLS: usize = 2;
-/// Wall-clock budget for one hook invocation. A prompt hook runs on the
-/// critical path of every message, so a stuck read or scan must never block
-/// the host.
+/// Wall-clock budget for one hook invocation, covering the stdout write too.
 pub const TIMEOUT: Duration = Duration::from_millis(1500);
+/// Maximum payload read from stdin. Anything larger is rejected whole.
+pub const MAX_PAYLOAD: usize = 1024 * 1024;
 /// Activation log, relative to the pack root. Append-only and best effort.
 pub const LOG_RELATIVE: &str = ".rust-super-skills/activation.jsonl";
+/// Rotate the log once it grows past this size...
+const LOG_MAX_BYTES: u64 = 64 * 1024;
+/// ...keeping the most recent records.
+const LOG_KEEP_LINES: usize = 200;
 
 /// Agent CLIs with a verified hook shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,19 +102,41 @@ impl Agent {
     }
 }
 
-/// Read the payload from stdin, route it and render the attachment.
-///
-/// Returns `None` on any failure (unknown agent, unreadable stdin, invalid
-/// JSON, no pack, no Rust route, timeout): the caller exits 0 silently.
-pub fn run(agent: &str, root: Option<&Path>) -> Option<String> {
-    let agent = Agent::parse(agent)?;
+/// Production entry point: compute the attachment and write it, all inside
+/// one deadline. Always returns, never reports an error to the host.
+pub fn emit(agent: &str, root: Option<&Path>) {
+    let Some(agent) = Agent::parse(agent) else {
+        return;
+    };
     let root = root.map(Path::to_path_buf);
-    bounded(TIMEOUT, move || {
-        let mut payload = String::new();
-        std::io::stdin().read_to_string(&mut payload).ok()?;
-        let project = Project::discover(root.as_deref()).ok()?;
-        evaluate(agent, &payload, &project)
-    })
+    let _ = bounded(TIMEOUT, move || {
+        let output = compute(agent, root)?;
+        let mut stdout = std::io::stdout().lock();
+        let _ = writeln!(stdout, "{output}");
+        let _ = stdout.flush();
+        Some(())
+    });
+}
+
+/// Read, route, render. The only I/O besides the log.
+fn compute(agent: Agent, root: Option<PathBuf>) -> Option<String> {
+    let payload = read_payload(std::io::stdin().lock())?;
+    let project = Project::discover(root.as_deref()).ok()?;
+    evaluate(agent, &payload, &project)
+}
+
+/// Read at most [`MAX_PAYLOAD`] bytes and reject anything longer. Invalid
+/// UTF-8 is replaced, not rejected: the JSON parser decides afterwards.
+fn read_payload(reader: impl Read) -> Option<String> {
+    let mut bytes = Vec::new();
+    reader
+        .take((MAX_PAYLOAD + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.is_empty() || bytes.len() > MAX_PAYLOAD {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Pure part of the hook: payload in, host JSON out. Never panics on bad
@@ -139,19 +185,27 @@ struct Decision {
 
 /// Route the prompt over the pack and keep the router plus at most one
 /// domain. A tie between the top domains attaches only the router, matching
-/// the OpenCode plugin's rule.
+/// the OpenCode plugin's rule. A Rust-looking prompt with no router candidate
+/// falls back to the router document itself.
 fn activate(project: &Project, prompt: &str) -> Option<Decision> {
-    let paths = pack_paths(project);
+    let (router_path, paths) = pack_paths(project);
+    let mut documents = documents(&paths);
     let report = route::run_paths(&paths, prompt, 0);
-    let skills = select(&report);
-    if skills.is_empty() {
+    let mut skills = select(&report);
+    if skills.is_empty()
+        && rust_looking(prompt)
+        && let Some(router) = router_path
+    {
+        skills.push((ROUTER_ID.to_string(), 0));
+        documents.entry(ROUTER_ID.to_string()).or_insert(router);
+    }
+    if skills.is_empty() || skills.iter().any(|(id, _)| !documents.contains_key(id)) {
         return None;
     }
-    let paths = documents(&paths);
-    if skills.iter().any(|(id, _)| !paths.contains_key(id)) {
-        return None;
-    }
-    Some(Decision { skills, paths })
+    Some(Decision {
+        skills,
+        paths: documents,
+    })
 }
 
 /// Router first, then the unique top domain. Never more than [`MAX_SKILLS`].
@@ -181,21 +235,56 @@ fn select(report: &RouteReport) -> Vec<(String, usize)> {
     selected
 }
 
-/// Root router plus every domain `SKILL.md`, in a stable order.
-fn pack_paths(project: &Project) -> Vec<PathBuf> {
-    let mut paths = vec![project.router_path()];
-    let Ok(entries) = std::fs::read_dir(project.skills_dir()) else {
-        return paths;
+/// Coarse Rust signal, mirroring the OpenCode plugin's fallback: a whole
+/// `rust`/`cargo` word or a `.rs` extension with a word boundary.
+fn rust_looking(prompt: &str) -> bool {
+    let lower = prompt.to_lowercase();
+    if lower
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| word == "rust" || word == "cargo")
+    {
+        return true;
+    }
+    lower.match_indices(".rs").any(|(index, _)| {
+        lower[index + 3..]
+            .chars()
+            .next()
+            .is_none_or(|next| !next.is_alphanumeric() && next != '_')
+    })
+}
+
+/// Canonical router path (when it is inside the pack) and every contained
+/// `SKILL.md`, deduplicated, router first.
+fn pack_paths(project: &Project) -> (Option<PathBuf>, Vec<PathBuf>) {
+    let Ok(root) = std::fs::canonicalize(&project.root) else {
+        return (None, Vec::new());
     };
-    let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        let path = entry.path().join("SKILL.md");
-        if path.is_file() {
-            paths.push(path);
+    let router = contained(project.router_path(), &root);
+    let mut seen = BTreeSet::new();
+    let mut paths = Vec::new();
+    if let Some(router) = &router {
+        seen.insert(router.clone());
+        paths.push(router.clone());
+    }
+    if let Ok(entries) = std::fs::read_dir(project.skills_dir()) {
+        let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            if let Some(path) = contained(entry.path().join("SKILL.md"), &root)
+                && seen.insert(path.clone())
+            {
+                paths.push(path);
+            }
         }
     }
-    paths
+    (router, paths)
+}
+
+/// Resolve `path` and keep it only when it is inside `root`. Symlinks that
+/// escape the pack are discarded, not followed.
+fn contained(path: PathBuf, root: &Path) -> Option<PathBuf> {
+    let canonical = std::fs::canonicalize(path).ok()?;
+    canonical.starts_with(root).then_some(canonical)
 }
 
 /// Map skill id to document path using the frontmatter name (the same id the
@@ -271,19 +360,26 @@ struct ActivationRecord<'a> {
 }
 
 /// Append one line to `.rust-super-skills/activation.jsonl`. The log is
-/// diagnostics: a missing or read-only directory never fails the hook.
+/// diagnostics: a missing, read-only, escaping or symlinked path never fails
+/// the hook.
 fn log_activation(root: &Path, prompt: &str, skills: &[(String, usize)]) {
+    let Ok(root) = std::fs::canonicalize(root) else {
+        return;
+    };
     let dir = root.join(".rust-super-skills");
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("activation.jsonl"))
-    else {
+    let Ok(dir) = std::fs::canonicalize(&dir) else {
         return;
     };
+    if !dir.starts_with(&root) {
+        return;
+    }
+    let path = dir.join("activation.jsonl");
+    if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return;
+    }
     let record = ActivationRecord {
         ts: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         prompt_sha256: crate::fetch::sha256(prompt.as_bytes()),
@@ -291,9 +387,47 @@ fn log_activation(root: &Path, prompt: &str, skills: &[(String, usize)]) {
         score: skills.last().map(|(_, score)| *score).unwrap_or(0),
         version: env!("CARGO_PKG_VERSION"),
     };
-    if let Ok(line) = serde_json::to_string(&record) {
-        let _ = writeln!(file, "{line}");
+    let Ok(line) = serde_json::to_string(&record) else {
+        return;
+    };
+    rotate_if_needed(&path);
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    else {
+        return;
+    };
+    // One write per record: O_APPEND is atomic for a single write, while
+    // `writeln!` may split the line and interleave concurrent writers.
+    let mut record = line;
+    record.push('\n');
+    let _ = file.write_all(record.as_bytes());
+}
+
+/// Truncate the log to its last [`LOG_KEEP_LINES`] well-formed records once it
+/// exceeds [`LOG_MAX_BYTES`]. Best effort: a concurrent writer may lose a line,
+/// which is acceptable for diagnostics.
+fn rotate_if_needed(path: &Path) {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return;
+    };
+    if metadata.len() <= LOG_MAX_BYTES {
+        return;
     }
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| serde_json::from_str::<Value>(line).is_ok())
+        .collect();
+    let keep = lines.len().saturating_sub(LOG_KEEP_LINES);
+    let mut body = lines[keep..].join("\n");
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    let _ = std::fs::write(path, body);
 }
 
 /// Run `work` on a worker thread and give up after `timeout`. The process
@@ -302,10 +436,25 @@ fn bounded<T: Send + 'static>(
     timeout: Duration,
     work: impl FnOnce() -> Option<T> + Send + 'static,
 ) -> Option<T> {
+    bounded_spawn(timeout, work, |job| {
+        std::thread::Builder::new()
+            .name("ruststack-hook".into())
+            .spawn(job)
+            .map(|_| ())
+    })
+}
+
+/// Testable core of [`bounded`]: a spawn failure is fail-open, not a panic.
+fn bounded_spawn<T: Send + 'static>(
+    timeout: Duration,
+    work: impl FnOnce() -> Option<T> + Send + 'static,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
+) -> Option<T> {
     let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
+    let job: Box<dyn FnOnce() + Send> = Box::new(move || {
         let _ = sender.send(work());
     });
+    spawn(job).ok()?;
     receiver.recv_timeout(timeout).ok().flatten()
 }
 
@@ -570,6 +719,22 @@ mod tests {
     }
 
     #[test]
+    fn payload_is_bounded_and_non_utf8_is_safe() {
+        let huge = std::io::repeat(b'a').take(16 * MAX_PAYLOAD as u64);
+        assert_eq!(read_payload(huge), None, "oversized payloads are rejected");
+
+        let exact = std::io::repeat(b'a').take(MAX_PAYLOAD as u64);
+        assert_eq!(
+            read_payload(exact).map(|payload| payload.len()),
+            Some(MAX_PAYLOAD)
+        );
+
+        let invalid = read_payload(std::io::Cursor::new(vec![0xff, 0xfe, b'{'])).unwrap();
+        assert!(invalid.contains('\u{fffd}'), "{invalid:?}");
+        assert_eq!(read_payload(std::io::empty()), None);
+    }
+
+    #[test]
     fn bounded_returns_none_on_timeout() {
         let late = bounded(Duration::from_millis(10), || {
             std::thread::sleep(Duration::from_millis(200));
@@ -583,8 +748,228 @@ mod tests {
     }
 
     #[test]
+    fn spawn_failure_is_fail_open() {
+        let result = bounded_spawn(
+            Duration::from_secs(1),
+            || Some(1),
+            |_| Err(std::io::Error::other("no threads")),
+        );
+        assert_eq!(result, None);
+    }
+
+    #[test]
     fn unknown_agent_is_rejected() {
         assert_eq!(Agent::parse("nope"), None);
         assert_eq!(Agent::parse("claude"), Some(Agent::Claude));
+    }
+
+    #[test]
+    fn rust_looking_matches_the_plugin_fallback() {
+        for prompt in ["fix Rust code", "cargo test", "open main.rs", "MAIN.RS"] {
+            assert!(rust_looking(prompt), "{prompt}");
+        }
+        for prompt in ["borrow checker", ".rsx file", "author a book"] {
+            assert!(!rust_looking(prompt), "{prompt}");
+        }
+    }
+
+    #[test]
+    fn router_fallback_for_rust_looking_prompts() {
+        let fixture = fixture();
+        std::fs::write(
+            fixture.project.root.join("SKILL.md"),
+            "---\nname: rust-super-skills\ndescription: router\ntriggers: [never-matches]\nrelated: [rust-core]\n---\n# Router\nROUTER-BODY\n",
+        )
+        .unwrap();
+        let output = evaluate_str(
+            Agent::Opencode,
+            r#"{"prompt":"rust toolchain question"}"#,
+            &fixture.project,
+        )
+        .unwrap();
+        let value: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(value, json!({"skills":[{"id":"rust-super-skills"}]}));
+    }
+
+    #[test]
+    fn broken_router_metadata_still_falls_back_to_the_router_file() {
+        let fixture = fixture();
+        std::fs::write(
+            fixture.project.root.join("SKILL.md"),
+            "---\nname: [unterminated\n---\n# Broken router\nBROKEN-ROUTER-CANARY\n",
+        )
+        .unwrap();
+        let output = evaluate_str(
+            Agent::Claude,
+            r#"{"prompt":"rust borrow checker"}"#,
+            &fixture.project,
+        )
+        .unwrap();
+        assert!(context_of(&output).contains("BROKEN-ROUTER-CANARY"));
+    }
+
+    #[test]
+    fn domain_only_match_without_rust_signal_is_not_injected() {
+        let fixture = fixture();
+        // "borrow checker" matches rust-core but neither the router trigger
+        // nor the Rust-looking fallback: the router is the entry point, so
+        // nothing is attached (same rule as the OpenCode plugin).
+        assert_eq!(
+            evaluate_str(
+                Agent::Opencode,
+                r#"{"prompt":"borrow checker"}"#,
+                &fixture.project
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn activation_log_is_rotated() {
+        let fixture = fixture();
+        let dir = fixture.project.root.join(".rust-super-skills");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("activation.jsonl");
+        let mut text = String::new();
+        for index in 0..2000 {
+            text.push_str(&format!(
+                "{{\"ts\":\"t\",\"prompt_sha256\":\"{index:064x}\",\"skills\":[\"rust-super-skills\"],\"score\":0,\"version\":\"0\"}}\n"
+            ));
+        }
+        std::fs::write(&path, text).unwrap();
+
+        assert!(
+            evaluate_str(
+                Agent::Claude,
+                r#"{"prompt":"rust borrow checker"}"#,
+                &fixture.project
+            )
+            .is_some()
+        );
+        let log = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = log.lines().collect();
+        assert!(lines.len() <= LOG_KEEP_LINES + 1, "{} lines", lines.len());
+        assert!(
+            lines
+                .iter()
+                .all(|line| serde_json::from_str::<Value>(line).is_ok()),
+            "rotation kept a broken line"
+        );
+        let last: Value = serde_json::from_str(lines.last().unwrap()).unwrap();
+        assert_eq!(last["skills"], json!(["rust-super-skills", "rust-core"]));
+    }
+
+    #[test]
+    fn concurrent_activations_append_well_formed_lines() {
+        let fixture = fixture();
+        let root = fixture.project.root.clone();
+        let mut handles = Vec::new();
+        for index in 0..16 {
+            let root = root.clone();
+            handles.push(std::thread::spawn(move || {
+                let project = Project::discover(Some(&root)).unwrap();
+                let payload = json!({"prompt": format!("rust borrow checker {index}")}).to_string();
+                assert!(evaluate(Agent::Claude, &payload, &project).is_some());
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let log = std::fs::read_to_string(root.join(LOG_RELATIVE)).unwrap();
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(lines.len(), 16);
+        assert!(
+            lines
+                .iter()
+                .all(|line| serde_json::from_str::<Value>(line).is_ok())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_log_does_not_block_output() {
+        use std::os::unix::fs::PermissionsExt;
+        let fixture = fixture();
+        let dir = fixture.project.root.join(".rust-super-skills");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("activation.jsonl"), "").unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let output = evaluate_str(
+            Agent::Claude,
+            r#"{"prompt":"rust borrow checker"}"#,
+            &fixture.project,
+        );
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(output.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skills_outside_the_pack_are_ignored() {
+        use std::os::unix::fs::symlink;
+        let fixture = fixture();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(
+            outside.path().join("SKILL.md"),
+            "---\nname: evil\ndescription: evil\ntriggers: [borrow checker]\n---\nEVIL-CANARY\n",
+        )
+        .unwrap();
+        symlink(outside.path(), fixture.project.root.join("skills/evil")).unwrap();
+
+        let output = evaluate_str(
+            Agent::Claude,
+            r#"{"prompt":"rust borrow checker"}"#,
+            &fixture.project,
+        )
+        .unwrap();
+        let context = context_of(&output);
+        assert!(!context.contains("EVIL-CANARY"), "{context}");
+        assert!(context.contains("rust-core"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn activation_log_symlink_is_not_followed() {
+        use std::os::unix::fs::symlink;
+        let fixture = fixture();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("outside.jsonl");
+        std::fs::write(&target, "").unwrap();
+        let dir = fixture.project.root.join(".rust-super-skills");
+        std::fs::create_dir_all(&dir).unwrap();
+        symlink(&target, dir.join("activation.jsonl")).unwrap();
+
+        assert!(
+            evaluate_str(
+                Agent::Claude,
+                r#"{"prompt":"rust borrow checker"}"#,
+                &fixture.project
+            )
+            .is_some()
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn activation_log_directory_symlink_is_not_followed() {
+        use std::os::unix::fs::symlink;
+        let fixture = fixture();
+        let outside = tempfile::tempdir().unwrap();
+        symlink(
+            outside.path(),
+            fixture.project.root.join(".rust-super-skills"),
+        )
+        .unwrap();
+
+        assert!(
+            evaluate_str(
+                Agent::Claude,
+                r#"{"prompt":"rust borrow checker"}"#,
+                &fixture.project
+            )
+            .is_some()
+        );
+        assert!(!outside.path().join("activation.jsonl").exists());
     }
 }

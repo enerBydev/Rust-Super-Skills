@@ -1,5 +1,3 @@
-use std::io::Write;
-
 use anyhow::Result;
 use clap::Parser;
 use ruststack::ask::{self, AskOptions};
@@ -45,10 +43,8 @@ fn execute(cli: Cli) -> Result<u8> {
     // run before project discovery and never record metrics (the activation
     // log is the only write).
     if let Command::Hook { agent } = &cli.command {
-        if let Some(output) = hook::run(agent, cli.root.as_deref()) {
-            // A host that closed the pipe must not turn the hook into a panic.
-            let _ = writeln!(std::io::stdout(), "{output}");
-        }
+        // One deadline covers reading stdin, routing and writing stdout.
+        hook::emit(agent, cli.root.as_deref());
         return Ok(0);
     }
 
