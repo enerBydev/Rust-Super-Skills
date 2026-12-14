@@ -1,0 +1,140 @@
+{
+  "description": "Shared routing parity corpus for the Rust router (route.rs) and the OpenCode plugin. 'expect' is a winner skill id, 'tie' (domain tie: router only), 'router' (router only) or 'none' (no attachments; the query is not a Rust task).",
+  "cases": [
+    {
+      "id": "core-borrow-checker",
+      "prompt": "Fix a borrow checker error caused by a mutable borrow living too long",
+      "expect": "rust-core"
+    },
+    {
+      "id": "async-select-cancellation",
+      "prompt": "Why does my tokio select! branch lose messages on cancellation?",
+      "expect": "rust-async"
+    },
+    {
+      "id": "web-axum-middleware",
+      "prompt": "Add auth middleware and an error type to my axum API",
+      "expect": "rust-web"
+    },
+    {
+      "id": "dioxus-server-function",
+      "prompt": "How do I call a server function from a Dioxus fullstack component?",
+      "expect": "dioxus"
+    },
+    {
+      "id": "data-sqlx-polars",
+      "prompt": "Choose between sqlx and polars for my pipeline and write a migration",
+      "expect": "rust-data"
+    },
+    {
+      "id": "tooling-clippy-miri",
+      "prompt": "Set up clippy, nextest and miri in CI for my workspace",
+      "expect": "rust-tooling"
+    },
+    {
+      "id": "macros-derive",
+      "prompt": "Write a derive macro that generates a builder and reports errors with spans",
+      "expect": "rust-macros"
+    },
+    {
+      "id": "performance-latency",
+      "prompt": "My Rust service has high p99 latency; profile it and cut allocations in the hot path",
+      "expect": "rust-performance"
+    },
+    {
+      "id": "ffi-extern",
+      "prompt": "Expose a Rust parser to C with extern functions and a safe FFI wrapper",
+      "expect": "rust-ffi"
+    },
+    {
+      "id": "security-jwt-injection",
+      "prompt": "Audit JWT authentication and SQL injection in my axum API",
+      "expect": "rust-security"
+    },
+    {
+      "id": "games-bevy",
+      "prompt": "My Bevy entities move faster on a high-refresh monitor",
+      "expect": "rust-games"
+    },
+    {
+      "id": "embedded-embassy",
+      "prompt": "Blink an LED on an nRF board with Embassy in Rust without blocking the executor",
+      "expect": "rust-embedded"
+    },
+    {
+      "id": "ml-inference",
+      "prompt": "Prepare Polars features and serve model inference in a Rust service",
+      "expect": "rust-ml"
+    },
+    {
+      "id": "blockchain-wallet",
+      "prompt": "Verify a signed wallet transaction and prevent replay in Rust",
+      "expect": "rust-blockchain"
+    },
+    {
+      "id": "tie-async-web",
+      "prompt": "Compare tokio and axum for a small service",
+      "expect": "tie"
+    },
+    {
+      "id": "tie-performance-tooling",
+      "prompt": "criterion benchmark",
+      "expect": "tie"
+    },
+    {
+      "id": "none-weather",
+      "prompt": "How is the weather in Madrid?",
+      "expect": "none"
+    },
+    {
+      "id": "none-python",
+      "prompt": "Write a Python script that parses JSON and sends HTTP requests",
+      "expect": "none"
+    },
+    {
+      "id": "none-database",
+      "prompt": "Refactor the database layer",
+      "expect": "none"
+    },
+    {
+      "id": "router-rust-version",
+      "prompt": "Which Rust version should I install?",
+      "expect": "router"
+    },
+    {
+      "id": "router-rs-file",
+      "prompt": "Review src/lib.rs for anything odd",
+      "expect": "router"
+    },
+    {
+      "id": "core-rs-file",
+      "prompt": "Fix the borrow checker error in src/lib.rs",
+      "expect": "rust-core"
+    },
+    {
+      "id": "tooling-cargo-toml",
+      "prompt": "Why does Cargo.toml fail to parse?",
+      "expect": "rust-tooling"
+    },
+    {
+      "id": "dioxus-plurals",
+      "prompt": "server functions and signals in Dioxus",
+      "expect": "dioxus"
+    },
+    {
+      "id": "router-word-boundary",
+      "prompt": "How do I author a book about rust",
+      "expect": "router"
+    },
+    {
+      "id": "data-migrations",
+      "prompt": "Rust migrations and transactions",
+      "expect": "rust-data"
+    },
+    {
+      "id": "macros-hygiene",
+      "prompt": "Improve my macro hygiene",
+      "expect": "rust-macros"
+    }
+  ]
+}

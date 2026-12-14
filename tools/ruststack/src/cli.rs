@@ -219,12 +219,30 @@ pub enum Command {
     },
 
     /// Rank domain skills for a query using trigger metadata.
+    ///
+    /// Without --skill this ranks the pack's domain skills (the skills/ tree,
+    /// not the root router). With --skill it ranks exactly the given documents
+    /// and applies the router's `related` list when a router is among them;
+    /// --root is then ignored and no pack is discovered.
     Route {
-        /// Task description.
-        query: String,
+        /// Task description (omit with --stdin).
+        #[arg(conflicts_with = "stdin")]
+        query: Option<String>,
         /// Maximum candidates (default follows the router's two-skill rule).
         #[arg(long, default_value_t = 2)]
         limit: usize,
+        /// Read these SKILL.md files instead of discovering a pack on disk.
+        /// Repeatable; adapters that only know installed skill paths use it.
+        #[arg(long = "skill", value_name = "SKILL.md")]
+        skill: Vec<PathBuf>,
+        /// With --skill, the skill id of the authoritative router when
+        /// several packs share a skills/ directory.
+        #[arg(long, value_name = "SKILL")]
+        router: Option<String>,
+        /// Read the query from stdin instead of the command line, so long
+        /// prompts stay out of argv (and out of `ps`).
+        #[arg(long)]
+        stdin: bool,
     },
 
     /// Heuristically scan fetched knowledge for prompt-injection markers.

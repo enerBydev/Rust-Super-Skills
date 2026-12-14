@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format follows
 - MCP skill serving: `list_skills`, `get_skill` and `route_and_load` tools
   plus `skill://<name>/SKILL.md` resources over stdio, with a strict catalog
   allowlist and token-budget truncation.
+- Shared routing parity corpus (`evals/routing-fixtures.json`, 27 cases)
+  executed by both the Rust router test and the plugin's `node --test` suite.
 - `lint` semantic compile for `rust,compile` fences: `rustc --emit=metadata`
   for self-contained snippets and a scratch Cargo crate (`cargo check
   --offline`) when `deps=` is declared; syntax checking is kept and both
@@ -91,6 +93,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- OpenCode plugin routing has a single source of truth: the plugin calls
+  `ruststack route --json --stdin` instead of re-implementing trigger matching,
+  weights and generic-word filtering in JavaScript. Prompts no longer appear in
+  argv; the positional form is still bounded by the OS argument limit
+  (roughly 128 KiB per argument on Linux, a 32 KiB command line on Windows).
+  The Rust router honors the router's `related` list, and `--router <id>`
+  disambiguates when several packs share one `skills/` directory (foreign
+  routers are ignored). `route --skill <SKILL.md>` ranks explicit installed
+  files without discovering a pack on disk; `--root` is ignored in that mode,
+  while without `--skill` only the `skills/` tree (not the root router) is
+  ranked. A CLI that rejects `--stdin` triggers a warned positional retry for
+  prompts under 32 KiB.
 - `search` and `scan` avoid the per-line allocations that dominated large
   knowledge snapshots: `search` keeps lines as slices of the file, borrows
   already-lowercase tokens and skips the ASCII fast path for multiline
@@ -113,6 +127,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- OpenCode plugin routing can no longer hang a prompt: the route call races a
+  deadline, escalates `SIGTERM` to `SIGKILL` and cancels stdout. Malformed or
+  foreign candidates are ignored, and a valid report missing the router fails
+  open to the router for Rust-looking prompts.
 - Offline crates.io fetches hash the cached bytes, so `verify` agrees with the
   recorded hash.
 - An empty `--digest` no longer suppresses `RUSTSTACK_LOCK_DIGEST`.

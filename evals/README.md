@@ -14,6 +14,15 @@ A case is reported as `skip` when `expect_reference_terms` is set but the
 knowledge snapshot for that domain was not fetched yet. Extend `golden.toml`
 whenever a new skill or routing rule is added.
 
+`routing-fixtures.json` is the shared parity corpus between the Rust router
+(`tools/ruststack/src/route.rs`) and the OpenCode plugin
+(`adapters/opencode/plugins/rust-super-skills`). Each case carries a `prompt`
+and an `expect` value: a winner skill id, `tie` (two domains share the top
+score, so only the router is attached), `router` (router only) or `none` (the
+query is not a Rust task, so nothing is attached). The Rust test runs it against
+the real skills and the plugin test runs the same cases end-to-end through
+`ruststack route --json`.
+
 ## Agent routing probes
 
 `probes/*.md` are end-to-end checks for real agent CLIs. Each probe carries

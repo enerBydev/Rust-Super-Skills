@@ -1,136 +1,237 @@
 import { Plugin } from "@opencode/plugin"
 
 const ROUTER_ID = "rust-super-skills"
+const ROUTE_TIMEOUT_MS = 1500
+const ROUTE_KILL_GRACE_MS = 250
+// A legacy CLI without --stdin is only retried when the prompt is small.
+const ARG_FALLBACK_LIMIT = 32 * 1024
+const BIN_RELATIVE = ".rust-super-skills/bin"
+const TIMEOUT = Symbol("route timeout")
+// Coarse Rust signal, used only when `ruststack route` cannot answer.
 const RUST_FALLBACK = /\b(?:rust|cargo)\b|\.rs\b/i
-// Single-word triggers too common to pick a domain on their own.
-const GENERIC_TRIGGERS = new Set([
-  "api",
-  "apis",
-  "auth",
-  "component",
-  "config",
-  "data",
-  "error",
-  "errors",
-  "http",
-  "https",
-  "json",
-  "macro",
-  "macros",
-  "model",
-  "props",
-  "query",
-  "request",
-  "response",
-  "router",
-  "select",
-  "send",
-  "server",
-  "session",
-  "sessions",
-  "signal",
-  "signals",
-  "state",
-  "stream",
-  "streams",
-  "sync",
-  "test",
-  "tests",
-  "testing",
-  "tower",
-  "transaction",
-])
 
-function parseList(source, field) {
-  if (typeof source !== "string") return []
-  const header = source.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
-  if (!header) return []
-  const match = header[1].match(
-    new RegExp(`^${field}\\s*:\\s*\\[([^\\]]*)\\]\\s*$`, "m"),
-  )
-  if (!match) return []
-  return match[1]
-    .split(",")
-    .map((value) => value.trim())
-    .map((value) => {
-      const quoted =
-        value.length >= 2 &&
-        ((value.startsWith('"') && value.endsWith('"')) ||
-          (value.startsWith("'") && value.endsWith("'")))
-      return quoted ? value.slice(1, -1).trim() : value
-    })
-    .filter(Boolean)
+function executableName() {
+  return process.platform === "win32" ? "ruststack.exe" : "ruststack"
 }
 
-function words(text) {
-  return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
-}
-
-function matchesTrigger(queryWords, trigger) {
-  const triggerWords = words(trigger)
-  if (triggerWords.length === 0 || triggerWords.length > queryWords.length) {
+async function exists(path) {
+  try {
+    return await Bun.file(path).exists()
+  } catch {
     return false
   }
-  return queryWords.some((_, start) => {
-    if (start + triggerWords.length > queryWords.length) return false
-    return triggerWords.every(
-      (triggerWord, offset) => queryWords[start + offset] === triggerWord,
-    )
-  })
 }
 
-function triggerWeight(trigger) {
-  const triggerWords = words(trigger)
-  if (triggerWords.length > 1) return 2
-  return GENERIC_TRIGGERS.has(triggerWords[0]) ? 0 : 1
+function parentOf(path) {
+  const trimmed = path.replace(/[\\/]+$/, "")
+  const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"))
+  return slash > 0 ? trimmed.slice(0, slash) : ""
 }
 
-function scoreTriggers(queryWords, triggers) {
-  const distinct = new Set(
-    triggers.map((trigger) => trigger.trim().toLowerCase()).filter(Boolean),
-  )
-  let score = 0
-  for (const trigger of distinct) {
-    if (matchesTrigger(queryWords, trigger)) score += triggerWeight(trigger)
-  }
-  return score
+function isUnder(path, root) {
+  if (!root) return true
+  const normalized = path.replace(/\\/g, "/")
+  const prefix = root.replace(/\\/g, "/").replace(/\/$/, "")
+  return normalized === prefix || normalized.startsWith(prefix + "/")
 }
 
-function hasRustSignal(text, queryWords, triggers) {
-  if (triggers.length === 0) return RUST_FALLBACK.test(text)
-  return triggers.some((trigger) => matchesTrigger(queryWords, trigger))
+// Only route over this pack: the catalog may contain skills from other
+// installed packs, and the router's related list must not cross packs.
+function packSkillPaths(catalog, router) {
+  const root = typeof router?.path === "string" ? parentOf(parentOf(router.path)) : ""
+  return catalog
+    .filter((skill) => typeof skill?.path === "string" && skill.path.length > 0)
+    .filter((skill) => skill.id === ROUTER_ID || isUnder(skill.path, root))
+    .map((skill) => skill.path)
 }
 
-async function routeDomain(catalog, routerSource, promptText) {
-  const related = new Set(parseList(routerSource, "related"))
-  const installed = new Map(catalog.map((skill) => [skill?.id, skill]))
-  const domains = [...related].filter(
-    (id) => id !== ROUTER_ID && installed.has(id),
-  )
-  const candidates = []
-
-  for (const id of domains) {
-    const skill = installed.get(id)
-    if (typeof skill.path !== "string" || skill.path.length === 0) return null
-    const source = await Bun.file(skill.path).text()
-    candidates.push({ id, triggers: parseList(source, "triggers") })
-  }
-
-  const queryWords = words(promptText)
-  let winner
-  let bestScore = 0
-  let tied = false
-  for (const candidate of candidates) {
-    const score = scoreTriggers(queryWords, candidate.triggers)
-    if (score > bestScore) {
-      bestScore = score
-      winner = candidate.id
-      tied = false
-    } else if (score === bestScore && score > 0) {
-      tied = true
+// The CLI ships in .rust-super-skills/bin with `install --with-cli`; PATH is
+// the fallback and RUSTSTACK_BIN overrides both.
+async function findRuststack(skillPaths) {
+  const configured = Bun.env?.RUSTSTACK_BIN
+  if (typeof configured === "string" && configured.length > 0) return configured
+  for (const skillPath of skillPaths) {
+    let dir = skillPath
+    for (let depth = 0; depth < 6; depth += 1) {
+      const slash = Math.max(dir.lastIndexOf("/"), dir.lastIndexOf("\\"))
+      if (slash <= 0) break
+      dir = dir.slice(0, slash)
+      const candidate = `${dir}/${BIN_RELATIVE}/${executableName()}`
+      if (await exists(candidate)) return candidate
     }
   }
-  return { domains, winner: tied ? undefined : winner }
+  const local = `${BIN_RELATIVE}/${executableName()}`
+  if (await exists(local)) return local
+  try {
+    return Bun.which?.("ruststack") ?? null
+  } catch {
+    return null
+  }
+}
+
+// SIGTERM, then SIGKILL after a grace period, and never wait past it: a child
+// that ignores signals or a wrapper that keeps stdout open must not hang the
+// prompt.
+async function terminate(proc) {
+  try {
+    proc.kill?.("SIGTERM")
+  } catch {
+    // Already gone.
+  }
+  const exited = Promise.resolve(proc.exited).catch(() => {})
+  const grace = new Promise((resolve) => setTimeout(resolve, ROUTE_KILL_GRACE_MS))
+  const first = await Promise.race([
+    exited.then(() => "exited"),
+    grace.then(() => "grace"),
+  ])
+  if (first === "exited") return
+  try {
+    proc.kill?.("SIGKILL")
+  } catch {
+    // Already gone.
+  }
+  const finalGrace = new Promise((resolve) => setTimeout(resolve, ROUTE_KILL_GRACE_MS))
+  await Promise.race([exited, finalGrace])
+}
+
+let warnedAboutCli = false
+
+function warnCliRejectedStdin() {
+  if (warnedAboutCli) return
+  warnedAboutCli = true
+  try {
+    console.warn(
+      "rust-super-skills: ruststack rejected --stdin; retrying the positional route (update the CLI)",
+    )
+  } catch {
+    // Sandboxed hosts may not provide a console.
+  }
+}
+
+// One route invocation: { code, output }, TIMEOUT when the deadline won, or
+// null when the process could not be spawned or read.
+async function routeOnce(binary, paths, query, { stdin, router }) {
+  const args = [binary, "route", "--json", "--limit", "0"]
+  if (stdin) args.push("--stdin")
+  if (router) args.push("--router", router)
+  for (const path of paths) args.push("--skill", path)
+  if (!stdin) args.push("--", query)
+  let proc
+  try {
+    proc = Bun.spawn(args, {
+      stdin: stdin ? "pipe" : "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+    })
+  } catch {
+    return null
+  }
+  if (stdin) {
+    try {
+      proc.stdin?.write(query)
+      proc.stdin?.end()
+    } catch {
+      await terminate(proc)
+      return null
+    }
+  }
+
+  let timer
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(TIMEOUT), ROUTE_TIMEOUT_MS)
+  })
+  // Keep the reader so a timeout can cancel the stream even while it is read.
+  const reader =
+    typeof proc.stdout?.getReader === "function" ? proc.stdout.getReader() : null
+  const reading = (async () => {
+    let output = ""
+    if (reader) {
+      const decoder = new TextDecoder()
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        output +=
+          typeof value === "string"
+            ? value
+            : decoder.decode(value, { stream: true })
+      }
+      output += decoder.decode()
+    } else {
+      output = await new Response(proc.stdout).text()
+    }
+    const code = await proc.exited
+    return { output, code }
+  })().catch(() => null)
+
+  try {
+    const outcome = await Promise.race([reading, deadline])
+    if (outcome === TIMEOUT) {
+      await terminate(proc)
+      try {
+        if (reader) await reader.cancel()
+        else await proc.stdout?.cancel?.()
+      } catch {
+        // The stream is already closed.
+      }
+      return TIMEOUT
+    }
+    return outcome
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// Ask the Rust router for the decision. Returns null on any failure so the
+// caller can fail open; this adapter owns no matching rules of its own.
+async function routeQuery(paths, query, router) {
+  const binary = await findRuststack(paths)
+  if (!binary) return null
+  let outcome = await routeOnce(binary, paths, query, { stdin: true, router })
+  if (outcome === TIMEOUT || outcome === null) return null
+  if (outcome.code === 2) {
+    // Legacy CLI without --stdin/--router: retry the positional form when the
+    // prompt fits comfortably in argv, and say so instead of degrading
+    // silently.
+    warnCliRejectedStdin()
+    if (query.length > ARG_FALLBACK_LIMIT) return null
+    outcome = await routeOnce(binary, paths, query, { stdin: false, router: null })
+  }
+  if (!outcome || outcome === TIMEOUT || outcome.code !== 0) return null
+  try {
+    const report = JSON.parse(outcome.output)
+    return Array.isArray(report?.candidates) ? report : null
+  } catch {
+    return null
+  }
+}
+
+// Keep only well-formed candidates for skills the host actually installed:
+// a broken or hostile report must never attach a domain that is not there.
+function validCandidates(report, catalogIds) {
+  return report.candidates.filter(
+    (candidate) =>
+      candidate &&
+      typeof candidate.skill === "string" &&
+      Number.isFinite(candidate.score) &&
+      catalogIds.has(candidate.skill),
+  )
+}
+
+// Attach the router plus at most one domain. `route` sorts candidates by
+// score descending, so the first domain is the winner and an equal second
+// score is a tie.
+function attachmentsFor(report, selected, catalogIds) {
+  const candidates = validCandidates(report, catalogIds)
+  const router = candidates.find((candidate) => candidate.skill === ROUTER_ID)
+  if (!router) return []
+  const ids = [ROUTER_ID]
+  const domains = candidates.filter((candidate) => candidate.skill !== ROUTER_ID)
+  const top = domains[0]
+  if (!top) return ids
+  const tied = domains.some((candidate, index) => index > 0 && candidate.score === top.score)
+  const alreadySelected = selected.some((skill) => skill?.id && skill.id !== ROUTER_ID)
+  if (!tied && !alreadySelected) ids.push(top.skill)
+  return ids
 }
 
 export default Plugin.define({
@@ -139,7 +240,7 @@ export default Plugin.define({
     try {
       await ctx.session.hook("prompt", async (event) => {
         try {
-          const text = event.prompt.text
+          const text = event.prompt?.text
           if (typeof text !== "string") return
 
           const selected = (event.prompt.skills ??= [])
@@ -156,27 +257,28 @@ export default Plugin.define({
           const router = catalog.find((skill) => skill?.id === ROUTER_ID)
           if (!router) return
 
-          let routerSource = ""
-          try {
-            routerSource = await Bun.file(router.path).text()
-          } catch {
-            // Missing router metadata falls back to the minimal Rust gate.
-          }
-          const queryWords = words(text)
-          const triggers = parseList(routerSource, "triggers")
-          if (!hasRustSignal(text, queryWords, triggers)) return
+          const catalogIds = new Set(
+            catalog.map((skill) => skill?.id).filter((id) => typeof id === "string"),
+          )
+          const paths = packSkillPaths(catalog, router)
 
-          const attachments = [ROUTER_ID]
-          try {
-            const routing = await routeDomain(catalog, routerSource, text)
-            if (
-              routing?.winner &&
-              !selected.some((skill) => routing.domains.includes(skill?.id))
-            ) {
-              attachments.push(routing.winner)
+          let attachments = []
+          const routerPath =
+            typeof router.path === "string" && router.path.length > 0
+          if (routerPath) {
+            const report = await routeQuery(paths, text, router.id)
+            if (report) {
+              attachments = attachmentsFor(report, selected, catalogIds)
+              // A valid report without the router can mean broken router
+              // metadata: fail open to the router for Rust-looking prompts.
+              if (attachments.length === 0 && RUST_FALLBACK.test(text)) {
+                attachments = [ROUTER_ID]
+              }
+            } else if (RUST_FALLBACK.test(text)) {
+              attachments = [ROUTER_ID]
             }
-          } catch {
-            // Domain metadata failures degrade to the router only.
+          } else if (RUST_FALLBACK.test(text)) {
+            attachments = [ROUTER_ID]
           }
 
           for (const id of attachments) {
