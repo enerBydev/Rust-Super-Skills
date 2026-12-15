@@ -11,7 +11,7 @@
 | embassy | 1 | 8.9 KiB | 2026-12-11T21:07:53Z | - | MIT OR Apache-2.0 |
 | rust-book | 112 | 1.2 MiB | 2026-12-08T08:13:00Z | - | MIT OR Apache-2.0 |
 | rust-embedded-book | 45 | 214.8 KiB | 2026-12-08T08:13:23Z | - | MIT OR Apache-2.0 |
-| rust-reference | 121 | 1.1 MiB | 2026-12-08T08:13:01Z | - | MIT OR Apache-2.0 |
+| rust-reference | 121 | 1.1 MiB | 2026-12-15T01:03:51Z | - | MIT OR Apache-2.0 |
 | rustonomicon | 64 | 302.0 KiB | 2026-12-08T08:13:02Z | - | MIT OR Apache-2.0 |
 | style-guide | 11 | 62.0 KiB | 2026-12-10T08:17:24Z | - | MIT OR Apache-2.0 |
 | thiserror | 1 | 7.3 KiB | 2026-12-08T08:13:03Z | - | MIT OR Apache-2.0 |

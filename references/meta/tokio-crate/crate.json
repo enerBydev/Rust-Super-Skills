@@ -1,7 +1,7 @@
 {
   "crate": {
     "id": "tokio",
-    "max_stable_version": "1.54.1",
-    "max_version": "1.54.1"
+    "max_stable_version": "1.54.2",
+    "max_version": "1.54.2"
   }
 }

@@ -7,8 +7,8 @@
 |---|---:|---:|---|---|---|
 | axum-crate | 1 | 101 B | 2026-12-10T04:45:19Z | 0.8.9 | MIT |
 | dioxus-crate | 1 | 112 B | 2026-12-10T04:45:19Z | 0.7.10 | MIT OR Apache-2.0 |
-| rust-blog | 1 | 161.5 KiB | 2026-12-08T07:06:40Z | - | MIT OR Apache-2.0 |
-| this-week-in-rust | 1 | 185.9 KiB | 2026-12-08T08:13:23Z | - | CC-BY-SA-4.0 |
-| tokio-crate | 1 | 104 B | 2026-12-10T04:45:20Z | 1.54.1 | MIT |
+| rust-blog | 1 | 161.5 KiB | 2026-12-15T01:03:51Z | - | MIT OR Apache-2.0 |
+| this-week-in-rust | 1 | 178.7 KiB | 2026-12-15T01:03:51Z | - | CC-BY-SA-4.0 |
+| tokio-crate | 1 | 104 B | 2026-12-15T01:03:51Z | 1.54.2 | MIT |
 
-Totals: 5 sources, 5 files, 347.7 KiB.
+Totals: 5 sources, 5 files, 340.5 KiB.

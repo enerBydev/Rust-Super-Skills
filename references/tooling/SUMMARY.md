@@ -5,9 +5,9 @@
 
 | Source | Files | Bytes | Fetched | Crate | License |
 |---|---:|---:|---|---|---|
-| cargo-book | 99 | 1.6 MiB | 2026-12-10T08:17:12Z | - | MIT OR Apache-2.0 |
+| cargo-book | 99 | 1.6 MiB | 2026-12-15T01:03:51Z | - | MIT OR Apache-2.0 |
 | clap | 1 | 1.8 KiB | 2026-12-08T08:13:19Z | - | MIT OR Apache-2.0 |
-| clippy-book | 37 | 246.4 KiB | 2026-12-10T08:17:14Z | - | MIT OR Apache-2.0 |
+| clippy-book | 37 | 246.5 KiB | 2026-12-15T01:03:51Z | - | MIT OR Apache-2.0 |
 | rustc-book | 170 | 820.9 KiB | 2026-12-10T08:17:20Z | - | MIT OR Apache-2.0 |
 
 Totals: 4 sources, 307 files, 2.7 MiB.

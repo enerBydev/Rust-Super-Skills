@@ -9,7 +9,7 @@
 | dioxus-docs | 1 | 12.3 KiB | 2026-12-08T07:07:17Z | - | MIT OR Apache-2.0 |
 | dioxus-docs-full | 1 | 1.8 MiB | 2026-12-08T17:20:34Z | - | MIT OR Apache-2.0 |
 | dioxus-repo | 1 | 11.7 KiB | 2026-12-08T08:13:13Z | - | MIT OR Apache-2.0 |
-| leptos-book | 60 | 440.5 KiB | 2026-12-08T08:13:14Z | - | MIT |
+| leptos-book | 60 | 440.6 KiB | 2026-12-15T01:03:51Z | - | MIT |
 | ratatui | 1 | 8.3 KiB | 2026-12-11T21:07:53Z | - | MIT |
 | wasm-bindgen | 154 | 402.2 KiB | 2026-12-08T08:13:21Z | - | MIT OR Apache-2.0 |
 
