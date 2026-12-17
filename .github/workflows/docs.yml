@@ -53,7 +53,7 @@ jobs:
       - name: Configure Pages
         if: github.event_name != 'pull_request'
         id: pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       # docs/public is plain Markdown owned by another repository, so the
       # Jekyll config is generated here instead of being committed there.
