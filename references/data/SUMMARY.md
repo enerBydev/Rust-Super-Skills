@@ -8,6 +8,6 @@
 | diesel | 1 | 8.8 KiB | 2026-12-11T21:07:52Z | - | MIT OR Apache-2.0 |
 | polars | 1 | 7.0 KiB | 2026-12-08T08:13:18Z | - | MIT |
 | sea-orm | 1 | 156.7 KiB | 2026-12-11T21:07:52Z | - | MIT OR Apache-2.0 |
-| sqlx | 1 | 18.9 KiB | 2026-12-08T08:13:10Z | - | MIT OR Apache-2.0 |
+| sqlx | 1 | 25.3 KiB | 2026-12-21T14:40:34Z | - | MIT OR Apache-2.0 |
 
-Totals: 4 sources, 4 files, 191.5 KiB.
+Totals: 4 sources, 4 files, 197.9 KiB.

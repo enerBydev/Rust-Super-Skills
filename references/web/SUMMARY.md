@@ -7,7 +7,7 @@
 |---|---:|---:|---|---|---|
 | axum | 20 | 86.0 KiB | 2026-12-08T07:06:39Z | - | MIT |
 | moonzoon | 1 | 7.0 KiB | 2026-12-11T21:07:52Z | - | MIT |
-| serde | 1 | 4.3 KiB | 2026-12-08T08:13:09Z | - | MIT OR Apache-2.0 |
+| serde | 1 | 4.0 KiB | 2026-12-21T14:40:34Z | - | MIT OR Apache-2.0 |
 | tauri | 1 | 2.7 KiB | 2026-12-11T21:07:51Z | - | MIT OR Apache-2.0 |
 
-Totals: 4 sources, 23 files, 100.1 KiB.
+Totals: 4 sources, 23 files, 99.8 KiB.
