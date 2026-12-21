@@ -75,7 +75,7 @@ upstream URL for the original terms.
 - Name: The Cargo Book
 - Upstream: https://doc.rust-lang.org/cargo/
 - License: MIT OR Apache-2.0
-- Fetched: 2026-12-10T08:17:12Z
+- Fetched: 2026-12-21T14:40:34Z
 
 Content ingested from The Cargo Book keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
@@ -95,7 +95,7 @@ upstream URL for the original terms.
 - Name: The Clippy Book
 - Upstream: https://doc.rust-lang.org/clippy/
 - License: MIT OR Apache-2.0
-- Fetched: 2026-12-10T08:17:14Z
+- Fetched: 2026-12-21T14:40:34Z
 
 Content ingested from The Clippy Book keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
@@ -175,7 +175,7 @@ upstream URL for the original terms.
 - Name: Leptos book
 - Upstream: https://book.leptos.dev
 - License: MIT
-- Fetched: 2026-12-08T08:13:14Z
+- Fetched: 2026-12-21T14:40:34Z
 
 Content ingested from Leptos book keeps its origin license (MIT); see the
 upstream URL for the original terms.
@@ -215,7 +215,7 @@ upstream URL for the original terms.
 - Name: Rust Blog
 - Upstream: https://blog.rust-lang.org
 - License: MIT OR Apache-2.0
-- Fetched: 2026-12-08T07:06:40Z
+- Fetched: 2026-12-21T14:40:34Z
 
 Content ingested from Rust Blog keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
@@ -245,7 +245,7 @@ upstream URL for the original terms.
 - Name: The Rust Reference
 - Upstream: https://doc.rust-lang.org/reference/
 - License: MIT OR Apache-2.0
-- Fetched: 2026-12-08T08:13:01Z
+- Fetched: 2026-12-21T14:40:34Z
 
 Content ingested from The Rust Reference keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
@@ -255,7 +255,7 @@ upstream URL for the original terms.
 - Name: The rustc Book
 - Upstream: https://doc.rust-lang.org/rustc/
 - License: MIT OR Apache-2.0
-- Fetched: 2026-12-10T08:17:20Z
+- Fetched: 2026-12-21T14:40:34Z
 
 Content ingested from The rustc Book keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
@@ -285,7 +285,7 @@ upstream URL for the original terms.
 - Name: Serde documentation
 - Upstream: https://serde.rs
 - License: MIT OR Apache-2.0
-- Fetched: 2026-12-08T08:13:09Z
+- Fetched: 2026-12-21T14:40:34Z
 
 Content ingested from Serde documentation keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
@@ -295,7 +295,7 @@ upstream URL for the original terms.
 - Name: SQLx documentation
 - Upstream: https://docs.rs/sqlx
 - License: MIT OR Apache-2.0
-- Fetched: 2026-12-08T08:13:10Z
+- Fetched: 2026-12-21T14:40:34Z
 
 Content ingested from SQLx documentation keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
@@ -325,7 +325,7 @@ upstream URL for the original terms.
 - Name: This Week in Rust
 - Upstream: https://this-week-in-rust.org
 - License: CC-BY-SA-4.0
-- Fetched: 2026-12-08T08:13:23Z
+- Fetched: 2026-12-21T14:40:34Z
 
 Content ingested from This Week in Rust keeps its origin license (CC-BY-SA-4.0); see the
 upstream URL for the original terms.
@@ -345,7 +345,7 @@ upstream URL for the original terms.
 - Name: tokio crate version
 - Upstream: https://crates.io/crates/tokio
 - License: MIT
-- Fetched: 2026-12-10T04:45:20Z
+- Fetched: 2026-12-21T14:40:34Z
 
 Content ingested from tokio crate version keeps its origin license (MIT); see the
 upstream URL for the original terms.
@@ -375,7 +375,7 @@ upstream URL for the original terms.
 - Name: wasm-bindgen guide
 - Upstream: https://rustwasm.github.io/docs/wasm-bindgen/
 - License: MIT OR Apache-2.0
-- Fetched: 2026-12-08T08:13:21Z
+- Fetched: 2026-12-21T14:40:34Z
 
 Content ingested from wasm-bindgen guide keeps its origin license (MIT OR Apache-2.0); see the
 upstream URL for the original terms.
